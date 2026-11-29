@@ -6,6 +6,8 @@ use std::path::Path;
 
 use crate::ast::Scope;
 use crate::compiler::Compiler;
+use crate::compiler::global_resolver;
+use crate::compiler::global_resolver::GlobalResolver;
 use crate::compiler::local_resolver::LocalResolver;
 use crate::compiler::visit::ASTVisitor;
 use crate::diagnostic::Diagnostic;
@@ -33,11 +35,15 @@ async fn compile_scope<'ast>(scope: &'ast Scope, compiler: &Compiler<'ast>) {
     let log_target = FileLogger::new(&Path::new("modules").join(Path::new(&path.join("_"))).with_extension("log"));
     let symbol_table = compiler.symbol_tables.get(path.as_slice()).unwrap();
     
-    let mut local_resolver: LocalResolver<'_, 'ast> = LocalResolver::new(&log_target, &compiler, symbol_table);
+    let local_resolver: LocalResolver<'_, 'ast> = LocalResolver::new(&log_target, &compiler, symbol_table);
 
-    let resolve_confirmation = local_resolver.visit_scope(&scope);
+    let (local_resolved, unknown_variables) = local_resolver.resolve(scope);
 
-    let local_resolved = resolve_confirmation.transmute_scope(scope);
+    // Hack for now. Wait on sync barrier to ensure all local resolvers are done before starting global resolution
+    compiler.local_resolver_sync.wait().await;
+
+    let global_resolver = GlobalResolver::new(unknown_variables, &log_target, &compiler, symbol_table);
+    let (_global_resolved, _diagnostics) = global_resolver.resolve(&local_resolved);
 }
 
 async fn read_file(file: impl AsRef<Path>) -> io::Result<String> {

@@ -1,38 +1,46 @@
+use chumsky::{Parser, error::Rich, extra, input::{Input, IterInput}, select, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::prelude::*;
 use serde::Serialize;
 
-use crate::ast::{ASTNode, AstId};
-use crate::compiler::visit::{Parsed, Phase};
-use crate::{impl_ast_node, new_ast_id};
-use crate::lexer::token::PositionRange;
+use crate::{ast::ASTNode, lexer::{Position, PositionRange, Token}};
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Literal {    
-    Int (i64),
+    Int (u64),
     Double (f64),
     Bool (bool),
     Char (char),
     String (String),
 }
 
-#[derive(Serialize)]
-pub struct LiteralExpr<P: Phase = Parsed> {
-    pub value: Literal,
-    position: PositionRange,
-    id: AstId,
-
-    #[serde(skip)]
-    _phase: std::marker::PhantomData<P>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiteralExpr {
+    pub value: SimpleSpanned<Literal, Position>,
 }
 
 impl LiteralExpr {
-    pub fn new(value: Literal, position: PositionRange) -> Self {
-        Self {
-            value,
-            position,
-            id: new_ast_id!(),
-            _phase: std::marker::PhantomData,
+    pub fn parser<'src, I>() -> impl Parser<
+        'src, 
+        IterInput<I, SimpleSpan<Position>>, 
+        Self, 
+        extra::Err<Rich<'src, Token, SimpleSpan<Position>>>
+    > + Clone
+    where 
+        I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
+    {
+        select! {
+            Token::IntLiteral(value) => Literal::Int(value),
+            Token::DoubleLiteral(value) => Literal::Double(value.into()),
+            Token::BoolLiteral(value) => Literal::Bool(value),
+            Token::CharLiteral(value) => Literal::Char(value),
+            Token::StringLiteral(value) => Literal::String(value),
         }
+        .spanned()
+        .map(|value| Self { value })
+        .labelled("literal")
     }
 }
 
-impl_ast_node!(LiteralExpr, visit_literal);
+#[cfg(test)]
+#[path ="test/test_literal_expr.rs"]
+mod test;

@@ -1,4 +1,4 @@
-scope: "scope" path "{" program "}"
+
 program: require* item*
 item: struct | impl | function | scope
 

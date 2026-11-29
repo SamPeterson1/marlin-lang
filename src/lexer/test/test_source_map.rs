@@ -1,0 +1,61 @@
+use std::assert_eq;
+
+use crate::lexer::{source_map::SourceMap, token::Position};
+
+#[test]
+fn test_empty_source() {
+    let source = "";
+    let map = SourceMap::new(source);
+
+    assert_eq!(map.position(0), Position::new(1, 1))
+}
+
+#[test]
+fn test_one_line_source() {
+    let source = "foobar";
+    let map = SourceMap::new(source);
+
+    assert_eq!(map.position(0), Position::new(1, 1));
+    assert_eq!(map.position(1), Position::new(1, 2));
+    assert_eq!(map.position(source.len() - 1), Position::new(1, source.len()));
+}
+
+#[test]
+fn test_multi_line_source() {
+    let line1 = "abcd\n".to_string();
+    let line1_start = 0;
+    let line2 = "1234\n";
+    let line2_start = line1_start + line1.len();
+    let line3 = "foobar";
+    let line3_start = line2_start + line2.len();
+
+    let source = line1 + line2 + line3;
+    let map = SourceMap::new(&source);
+
+    assert_eq!(map.position(0), Position::new(1, 1));
+    assert_eq!(map.position(line2_start), Position::new(2, 1));
+    assert_eq!(map.position(line2_start + line2.len() - 1), Position::new(2, line2.len()));
+    assert_eq!(map.position(line2_start + 2), Position::new(2, 3));
+
+    assert_eq!(map.position(line3_start), Position::new(3, 1));
+    assert_eq!(map.position(line3_start + line3.len() - 1), Position::new(3, line3.len()));
+    assert_eq!(map.position(line3_start + 4), Position::new(3, 5));
+}
+
+#[test]
+fn test_newline_only() {
+    let source = "\n";
+    let map = SourceMap::new(source);
+
+    assert_eq!(map.position(0), Position::new(1, 1));
+}
+
+#[test]
+fn test_trailing_newline() {
+    let source = "foobar\n";
+    let map = SourceMap::new(source);
+
+    assert_eq!(map.position(0), Position::new(1, 1));
+    assert_eq!(map.position(3), Position::new(1, 4));
+    assert_eq!(map.position(source.len() - 1), Position::new(1, source.len()));
+}

@@ -1,0 +1,177 @@
+use crate::{
+    ast::{
+        ASTNode, RawAssignmentExpr, RawDeclarationExpr, RawLoopExpr, ParsedTypeEnum, PrimaryExpr,
+        expr::BinaryOperator::{Less, Plus},
+        test_utils::{node, binary, block, boxed, expr_node, ident, int, parse_node, parsed_type, primary, sp, var},
+    },
+    compiler::visit::Parsed,
+    lexer::Token,
+};
+
+fn loop_node(loop_expr: RawLoopExpr<Parsed>, range: std::ops::RangeInclusive<usize>) -> ASTNode<Parsed> {
+    expr_node(primary(PrimaryExpr::Loop(node(loop_expr, range.clone())), range)).inner
+}
+
+#[test]
+fn test_loop() {
+    // loop { x; }
+    let tokens = vec![Token::Loop, Token::LeftCurly, ident("x"), Token::Semicolon, Token::RightCurly];
+
+    let expected = loop_node(RawLoopExpr {
+        initial: None,
+        condition: None,
+        increment: None,
+        body: block(vec![expr_node(var("x", 2))], 1..=4),
+        label: None,
+    }, 0..=4);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_labelled_loop() {
+    // loop: outer {}
+    let tokens = vec![Token::Loop, Token::Colon, ident("outer"), Token::LeftCurly, Token::RightCurly];
+
+    let expected = loop_node(RawLoopExpr {
+        initial: None,
+        condition: None,
+        increment: None,
+        body: block(vec![], 3..=4),
+        label: Some(sp("outer".to_string(), 2..=2)),
+    }, 0..=4);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_while() {
+    // while x < 10 {}
+    let tokens = vec![
+        Token::While, ident("x"), Token::Less, Token::IntLiteral(10), Token::LeftCurly, Token::RightCurly,
+    ];
+
+    let expected = loop_node(RawLoopExpr {
+        initial: None,
+        condition: Some(boxed(expr_node(binary(var("x", 1), Less, 2, int(10, 3))))),
+        increment: None,
+        body: block(vec![], 4..=5),
+        label: None,
+    }, 0..=5);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_labelled_while() {
+    // while: outer x {}
+    let tokens = vec![
+        Token::While, Token::Colon, ident("outer"), ident("x"), Token::LeftCurly, Token::RightCurly,
+    ];
+
+    let expected = loop_node(RawLoopExpr {
+        initial: None,
+        condition: Some(boxed(expr_node(var("x", 3)))),
+        increment: None,
+        body: block(vec![], 4..=5),
+        label: Some(sp("outer".to_string(), 2..=2)),
+    }, 0..=5);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_for() {
+    // for (let int i = 0; i < 10; i = i + 1) {}
+    let tokens = vec![
+        Token::For, Token::LeftParen,
+        Token::Let, Token::Int, ident("i"), Token::Assignment, Token::IntLiteral(0), Token::Semicolon,
+        ident("i"), Token::Less, Token::IntLiteral(10), Token::Semicolon,
+        ident("i"), Token::Assignment, ident("i"), Token::Plus, Token::IntLiteral(1),
+        Token::RightParen,
+        Token::LeftCurly, Token::RightCurly,
+    ];
+
+    let initial = node(RawDeclarationExpr {
+        identifier: sp("i".to_string(), 4..=4),
+        declaration_type: parsed_type(ParsedTypeEnum::Integer, 3),
+        expr: Some(boxed(expr_node(int(0, 6)))),
+        id: None,
+    }, 2..=6);
+
+    let increment = boxed(sp(ASTNode::Assignment(node(RawAssignmentExpr {
+        assignee: boxed(expr_node(var("i", 12))),
+        expr: boxed(expr_node(binary(var("i", 14), Plus, 15, int(1, 16)))),
+    }, 12..=16)), 12..=16));
+
+    let expected = loop_node(RawLoopExpr {
+        initial: Some(initial),
+        condition: Some(boxed(expr_node(binary(var("i", 8), Less, 9, int(10, 10))))),
+        increment: Some(increment),
+        body: block(vec![], 18..=19),
+        label: None,
+    }, 0..=19);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_for_with_expression_increment() {
+    // for (; x; x) {}
+    let tokens = vec![
+        Token::For, Token::LeftParen, Token::Semicolon, ident("x"), Token::Semicolon, ident("x"),
+        Token::RightParen, Token::LeftCurly, Token::RightCurly,
+    ];
+
+    let expected = loop_node(RawLoopExpr {
+        initial: None,
+        condition: Some(boxed(expr_node(var("x", 3)))),
+        increment: Some(boxed(expr_node(var("x", 5)))),
+        body: block(vec![], 7..=8),
+        label: None,
+    }, 0..=8);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_empty_for() {
+    // for: outer (;;) {}
+    let tokens = vec![
+        Token::For, Token::Colon, ident("outer"),
+        Token::LeftParen, Token::Semicolon, Token::Semicolon, Token::RightParen,
+        Token::LeftCurly, Token::RightCurly,
+    ];
+
+    let expected = loop_node(RawLoopExpr {
+        initial: None,
+        condition: None,
+        increment: None,
+        body: block(vec![], 7..=8),
+        label: Some(sp("outer".to_string(), 2..=2)),
+    }, 0..=8);
+
+    assert_eq!(parse_node(tokens), Ok(expected));
+}
+
+#[test]
+fn test_for_missing_semicolon_fails() {
+    // for (;) {}
+    let tokens = vec![
+        Token::For, Token::LeftParen, Token::Semicolon, Token::RightParen, Token::LeftCurly, Token::RightCurly,
+    ];
+    assert!(parse_node(tokens).is_err());
+}
+
+#[test]
+fn test_while_without_condition_fails() {
+    // while {}
+    // `{}` is consumed as the condition (a block expression), leaving no body
+    let tokens = vec![Token::While, Token::LeftCurly, Token::RightCurly];
+    assert!(parse_node(tokens).is_err());
+}
+
+#[test]
+fn test_loop_without_body_fails() {
+    assert!(parse_node(vec![Token::Loop]).is_err());
+}
