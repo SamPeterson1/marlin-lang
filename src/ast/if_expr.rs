@@ -1,21 +1,19 @@
 use chumsky::{Parser, error::Rich, extra, input::IterInput, prelude::{choice, just, recursive}, span::{SimpleSpan, SimpleSpanned}};
 use serde::Serialize;
 
-use crate::{ast::{ASTNode, BlockExpr, PrimaryExpr, expr::Expr, visit_spanned}, compiler::visit::{ASTVisitor, NextPhase, Parsed}, lexer::{Position, Token}};
+use crate::{ast::{ASTNode, BlockExpr, expr::Expr}, lexer::{Position, Token}};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RawIfExpr<P> {
-    pub condition: SimpleSpanned<Box<ASTNode<P>>, Position>,
-    pub success: SimpleSpanned<Box<ASTNode<P>>, Position>,
-    pub fail: Option<SimpleSpanned<Box<ASTNode<P>>, Position>>,
+pub struct IfExpr {
+    pub condition: SimpleSpanned<Box<Expr>, Position>,
+    pub success: SimpleSpanned<Box<ASTNode>, Position>,
+    pub fail: Option<SimpleSpanned<Box<ASTNode>, Position>>,
 }
 
-node_wrapper!(IfExpr, RawIfExpr);
-
-impl IfExpr<Parsed> {
+impl IfExpr {
     pub fn parser<'src, I>(
-        node: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, ASTNode<Parsed>, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
-        expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr<Parsed>, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
+        node: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, ASTNode, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
+        expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
     ) -> impl Parser<
         'src,
         IterInput<I, SimpleSpan<Position>>,
@@ -27,18 +25,16 @@ impl IfExpr<Parsed> {
     {
         // if expr block [else (if | block)]
         let block = BlockExpr::parser(node)
-            .spanned().map(PrimaryExpr::Block)
-            .spanned().map(Expr::Primary)
+            .spanned().map(Expr::Block)
             .spanned().map(ASTNode::Expr)
             .map(Box::new).spanned()
             .boxed();
 
-        let condition = expr.spanned().map(ASTNode::Expr).map(Box::new).spanned();
+        let condition = expr.map(Box::new).spanned();
 
         recursive(move |if_expr| {
             let else_if = if_expr
-                .spanned().map(PrimaryExpr::If)
-                .spanned().map(Expr::Primary)
+                .spanned().map(Expr::If)
                 .spanned().map(ASTNode::Expr)
                 .map(Box::new).spanned();
 
@@ -48,25 +44,13 @@ impl IfExpr<Parsed> {
                 .ignore_then(condition.clone())
                 .then(block.clone())
                 .then(else_branch.or_not())
-                .map(|((condition, success), fail)| Self::from(RawIfExpr {
+                .map(|((condition, success), fail)| Self {
                     condition,
                     success,
                     fail,
-                }))
+                })
         })
         .labelled("if expression")
-    }
-}
-
-impl<P: NextPhase> IfExpr<P> {
-    pub fn walk<V: ASTVisitor<P> + ?Sized>(self, visitor: &mut V) -> IfExpr<P::Next> {
-        let RawIfExpr { condition, success, fail } = self.0;
-
-        IfExpr(RawIfExpr {
-            condition: visit_spanned(condition, |node, span| Box::new(visitor.visit_node(*node, span))),
-            success: visit_spanned(success, |node, span| Box::new(visitor.visit_node(*node, span))),
-            fail: fail.map(|fail| visit_spanned(fail, |node, span| Box::new(visitor.visit_node(*node, span)))),
-        })
     }
 }
 

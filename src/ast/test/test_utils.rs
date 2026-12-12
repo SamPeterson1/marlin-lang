@@ -2,7 +2,7 @@ use std::ops::{RangeInclusive};
 
 use chumsky::{Parser, error::Rich, input::IterInput, span::{SimpleSpan, SimpleSpanned, Spanned}};
 
-use crate::{ast::{ASTNode, BlockExpr, LiteralExpr, Literal, ParsedType, ParsedTypeEnum, PrimaryExpr, RawBinaryExpr, RawBlockExpr, RawUnaryExpr, RawVarExpr, VarExpr, expr::{BinaryExpr, BinaryOperator, Expr, UnaryExpr, UnaryOperator}}, compiler::visit::Parsed, lexer::{Position, Token}};
+use crate::{ast::{ASTNode, BlockExpr, LiteralExpr, Literal, ParsedType, ParsedTypeEnum, PrimaryExpr, VarExpr, expr::{BinaryExpr, BinaryOperator, Expr, MathExpr, UnaryExpr, UnaryOperator}}, lexer::{Position, Token}};
 
 pub type Errors = Vec<Rich<'static, Token, SimpleSpan<Position>>>;
 
@@ -31,13 +31,13 @@ pub fn input(tokens: impl Iterator<Item = Token> + Clone) -> (
 }
 
 /// Parses `tokens` with the root statement parser.
-pub fn parse_node(tokens: Vec<Token>) -> Result<ASTNode<Parsed>, Errors> {
+pub fn parse_node(tokens: Vec<Token>) -> Result<ASTNode, Errors> {
     let (input, _) = input(tokens.into_iter());
     ASTNode::parser().parse(input).into_result()
 }
 
 /// Parses `tokens` with the expression parser.
-pub fn parse_expr(tokens: Vec<Token>) -> Result<Expr<Parsed>, Errors> {
+pub fn parse_expr(tokens: Vec<Token>) -> Result<Expr, Errors> {
     let (input, _) = input(tokens.into_iter());
     Expr::parser(ASTNode::parser()).parse(input).into_result()
 }
@@ -53,9 +53,9 @@ pub fn sp<T>(inner: T, range: RangeInclusive<usize>) -> SimpleSpanned<T, Positio
     Spanned { inner, span: span_of(range) }
 }
 
-/// Wraps a raw node in its phase-typed wrapper and spans it.
-pub fn node<W: From<R>, R>(raw: R, range: RangeInclusive<usize>) -> SimpleSpanned<W, Position> {
-    sp(W::from(raw), range)
+/// Spans a node.
+pub fn node<T>(inner: T, range: RangeInclusive<usize>) -> SimpleSpanned<T, Position> {
+    sp(inner, range)
 }
 
 pub fn boxed<T>(spanned: SimpleSpanned<T, Position>) -> SimpleSpanned<Box<T>, Position> {
@@ -66,57 +66,70 @@ fn join(start: SimpleSpan<Position>, end: SimpleSpan<Position>) -> SimpleSpan<Po
     SimpleSpan { start: start.start, end: end.end, context: () }
 }
 
-pub fn primary(primary: PrimaryExpr<Parsed>, range: RangeInclusive<usize>) -> SimpleSpanned<Expr<Parsed>, Position> {
-    sp(Expr::Primary(sp(primary, range.clone())), range)
+pub fn primary(primary: PrimaryExpr, range: RangeInclusive<usize>) -> SimpleSpanned<Expr, Position> {
+    sp(Expr::Math(sp(MathExpr::Primary(sp(primary, range.clone())), range.clone())), range)
+}
+
+/// The math expression inside an `Expr::Math`, for building operands.
+fn math(expr: SimpleSpanned<Expr, Position>) -> SimpleSpanned<MathExpr, Position> {
+    match expr.inner {
+        Expr::Math(math) => math,
+        other => panic!("not a math expression: {other:?}"),
+    }
 }
 
 pub fn literal(value: Literal, i: usize) -> SimpleSpanned<LiteralExpr, Position> {
     sp(LiteralExpr { value: sp(value, i..=i) }, i..=i)
 }
 
-pub fn int(value: u64, i: usize) -> SimpleSpanned<Expr<Parsed>, Position> {
+pub fn int(value: u64, i: usize) -> SimpleSpanned<Expr, Position> {
     primary(PrimaryExpr::Literal(literal(Literal::Int(value), i)), i..=i)
 }
 
-pub fn var_expr(name: &str, i: usize) -> SimpleSpanned<VarExpr<Parsed>, Position> {
-    node(RawVarExpr::new(sp(name.to_string(), i..=i)), i..=i)
+pub fn var_expr(name: &str, i: usize) -> SimpleSpanned<VarExpr, Position> {
+    node(VarExpr { name: sp(name.to_string(), i..=i), id: None, parsed_type: None }, i..=i)
 }
 
-pub fn var(name: &str, i: usize) -> SimpleSpanned<Expr<Parsed>, Position> {
+pub fn var(name: &str, i: usize) -> SimpleSpanned<Expr, Position> {
     primary(PrimaryExpr::Var(var_expr(name, i)), i..=i)
 }
 
-pub fn parens(inner: SimpleSpanned<Expr<Parsed>, Position>, range: RangeInclusive<usize>) -> SimpleSpanned<Expr<Parsed>, Position> {
+pub fn parens(inner: SimpleSpanned<Expr, Position>, range: RangeInclusive<usize>) -> SimpleSpanned<Expr, Position> {
     primary(PrimaryExpr::Parens(boxed(inner)), range)
 }
 
 pub fn binary(
-    left: SimpleSpanned<Expr<Parsed>, Position>,
+    left: SimpleSpanned<Expr, Position>,
     operator: BinaryOperator,
     op: usize,
-    right: SimpleSpanned<Expr<Parsed>, Position>,
-) -> SimpleSpanned<Expr<Parsed>, Position> {
+    right: SimpleSpanned<Expr, Position>,
+) -> SimpleSpanned<Expr, Position> {
     let span = join(left.span, right.span);
-    let binary = BinaryExpr::from(RawBinaryExpr { left: boxed(left), operator: sp(operator, op..=op), right: boxed(right) });
-    Spanned { inner: Expr::Binary(Spanned { inner: binary, span }), span }
+    let binary = BinaryExpr { left: boxed(math(left)), operator: sp(operator, op..=op), right: boxed(math(right)) };
+    Spanned { inner: Expr::Math(Spanned { inner: MathExpr::Binary(Spanned { inner: binary, span }), span }), span }
 }
 
-pub fn unary(operator: UnaryOperator, op: usize, expr: SimpleSpanned<Expr<Parsed>, Position>) -> SimpleSpanned<Expr<Parsed>, Position> {
+pub fn unary(operator: UnaryOperator, op: usize, expr: SimpleSpanned<Expr, Position>) -> SimpleSpanned<Expr, Position> {
     let span = join(span_of(op..=op), expr.span);
-    let unary = UnaryExpr::from(RawUnaryExpr { operator: sp(operator, op..=op), expr: boxed(expr) });
-    Spanned { inner: Expr::Unary(Spanned { inner: unary, span }), span }
+    let unary = UnaryExpr { operator: sp(operator, op..=op), expr: boxed(math(expr)) };
+    Spanned { inner: Expr::Math(Spanned { inner: MathExpr::Unary(Spanned { inner: unary, span }), span }), span }
 }
 
-pub fn block(statements: Vec<SimpleSpanned<ASTNode<Parsed>, Position>>, range: RangeInclusive<usize>) -> SimpleSpanned<BlockExpr<Parsed>, Position> {
-    node(RawBlockExpr { statements }, range)
+pub fn block(statements: Vec<SimpleSpanned<ASTNode, Position>>, range: RangeInclusive<usize>) -> SimpleSpanned<BlockExpr, Position> {
+    node(BlockExpr { statements }, range)
 }
 
-pub fn block_expr(statements: Vec<SimpleSpanned<ASTNode<Parsed>, Position>>, range: RangeInclusive<usize>) -> SimpleSpanned<Expr<Parsed>, Position> {
-    primary(PrimaryExpr::Block(block(statements, range.clone())), range)
+pub fn block_expr(statements: Vec<SimpleSpanned<ASTNode, Position>>, range: RangeInclusive<usize>) -> SimpleSpanned<Expr, Position> {
+    sp(Expr::Block(block(statements, range.clone())), range)
+}
+
+/// A statement inside a block: its span runs on through its `;` at token index `semicolon`.
+pub fn statement(node: SimpleSpanned<ASTNode, Position>, semicolon: usize) -> SimpleSpanned<ASTNode, Position> {
+    Spanned { span: join(node.span, span_of(semicolon..=semicolon)), inner: node.inner }
 }
 
 /// Wraps an expression as an `ASTNode::Expr` with the same span.
-pub fn expr_node(expr: SimpleSpanned<Expr<Parsed>, Position>) -> SimpleSpanned<ASTNode<Parsed>, Position> {
+pub fn expr_node(expr: SimpleSpanned<Expr, Position>) -> SimpleSpanned<ASTNode, Position> {
     Spanned { span: expr.span, inner: ASTNode::Expr(expr) }
 }
 

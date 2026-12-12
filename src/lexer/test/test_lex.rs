@@ -1,7 +1,9 @@
 use std::assert_eq;
 
+use chumsky::span::SimpleSpan;
+
 use crate::lexer::lex;
-use crate::lexer::token::{PositionRange, Position, Token};
+use crate::lexer::token::{Position, Token};
 
 #[test]
 fn test_lex() {
@@ -14,24 +16,27 @@ fn test_lex() {
     assert_eq!(tokens, vec![
         (
             Token::Identifier("before".to_string()), 
-            PositionRange::new(
-                Position::new(1, 1),
-                Position::new(1, 6)
-            )
+            SimpleSpan {
+                start: Position::new(1, 1),
+                end: Position::new(1, 6),
+                context: (),
+            }
         ),
         (
             Token::Identifier("after".to_string()),
-            PositionRange::new(
-                Position::new(1, 10),
-                Position::new(1, line1.len() - 1)
-            )
+            SimpleSpan {
+                start: Position::new(1, 10),
+                end: Position::new(1, line1.len() - 1),
+                context: (),
+            }
         ),
         (
             Token::Identifier("newline".to_string()),
-            PositionRange::new(
-                Position::new(2, 1),
-                Position::new(2, 7)
-            )
+            SimpleSpan {
+                start: Position::new(2, 1),
+                end: Position::new(2, 7),
+                context: (),
+            }
         )
     ]);
 }

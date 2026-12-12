@@ -1,5 +1,0 @@
-import Foo as Goo from "src/meow.mar" 
-
-pkg export Goo;
-pub export Foo as Goo from "src/meow.mar";
-

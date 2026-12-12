@@ -1,17 +1,15 @@
 use chumsky::{Parser, error::Rich, extra, input::IterInput, primitive::just, span::{SimpleSpan, SimpleSpanned}};
 
-use crate::{ast::{expr::Expr, visit_spanned}, compiler::visit::{ASTVisitor, NextPhase, Parsed}, lexer::{Position, Token}};
+use crate::{ast::expr::Expr, lexer::{Position, Token}};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RawResultStatement<P> {
-    pub expr: SimpleSpanned<Expr<P>, Position>,
+pub struct ResultStatement {
+    pub expr: SimpleSpanned<Expr, Position>,
 }
 
-node_wrapper!(ResultStatement, RawResultStatement);
-
-impl ResultStatement<Parsed> {
+impl ResultStatement {
     pub fn parser<'src, I>(
-        expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr<Parsed>, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
+        expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
     ) -> impl Parser<
         'src,
         IterInput<I, SimpleSpan<Position>>,
@@ -24,16 +22,8 @@ impl ResultStatement<Parsed> {
         // result expr
         just(Token::Result)
             .ignore_then(expr.spanned())
-            .map(|expr| Self::from(RawResultStatement { expr }))
+            .map(|expr| Self { expr })
             .labelled("result statement")
-    }
-}
-
-impl<P: NextPhase> ResultStatement<P> {
-    pub fn walk<V: ASTVisitor<P> + ?Sized>(self, visitor: &mut V) -> ResultStatement<P::Next> {
-        ResultStatement(RawResultStatement {
-            expr: visit_spanned(self.0.expr, |expr, span| visitor.visit_expr(expr, span)),
-        })
     }
 }
 

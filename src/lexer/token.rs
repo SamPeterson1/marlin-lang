@@ -94,6 +94,9 @@ pub enum TokenError {
 #[derive(Logos, Debug, Clone, PartialEq, Eq)]
 #[logos(error = TokenError, skip r"[ \t\n\r]+")]
 pub enum Token {
+    #[token("print")]
+    Print,
+
     #[token(";")]
     Semicolon,
 

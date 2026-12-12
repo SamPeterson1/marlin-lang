@@ -1,30 +1,27 @@
-use std::marker::PhantomData;
+use std::fmt::Display;
 
 use chumsky::{Parser, error::Rich, extra, input::IterInput, select, span::{SimpleSpan, SimpleSpanned}};
 use serde::Serialize;
 
-use crate::{compiler::visit::{HasPhase, NextPhase, Parsed, Resolved}, lexer::{Position, Token}};
+use crate::{ast::ParsedType, lexer::{Position, Token}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VarId(pub u32);
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RawVarExpr<P> {
-    pub name: SimpleSpanned<String, Position>,
-    // Some(_) in every phase that has passed `Resolved`. Only settable through `VarExpr<Parsed>::transition`.
-    id: Option<VarId>,
-    _phase: PhantomData<P>,
-}
-
-node_wrapper!(VarExpr, RawVarExpr);
-
-impl RawVarExpr<Parsed> {
-    pub fn new(name: SimpleSpanned<String, Position>) -> Self {
-        Self { name, id: None, _phase: PhantomData }
+impl Display for VarId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "var_{}", self.0)
     }
 }
 
-impl VarExpr<Parsed> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct VarExpr {
+    pub name: SimpleSpanned<String, Position>,
+    pub id: Option<VarId>,
+    pub parsed_type: Option<ParsedType>,
+}
+
+impl VarExpr {
     pub fn parser<'src, I>() -> impl Parser<
         'src,
         IterInput<I, SimpleSpan<Position>>,
@@ -38,24 +35,8 @@ impl VarExpr<Parsed> {
             Token::Identifier(name) => name
         }
             .spanned()
-            .map(|name| Self::from(RawVarExpr::new(name)))
+            .map(|name| Self { name, id: None, parsed_type: None })
             .labelled("variable")
-    }
-
-    pub fn transition(self, id: VarId) -> VarExpr<Resolved> {
-        VarExpr(RawVarExpr { name: self.0.name, id: Some(id), _phase: PhantomData })
-    }
-}
-
-impl<P: HasPhase<Resolved> + NextPhase> VarExpr<P> {
-    pub fn transition(self) -> VarExpr<P::Next> {
-        VarExpr(RawVarExpr { name: self.0.name, id: self.0.id, _phase: PhantomData })
-    }
-}
-
-impl<P: HasPhase<Resolved>> VarExpr<P> {
-    pub fn id(&self) -> VarId {
-        self.0.id.expect("set by the Parsed -> Resolved transition")
     }
 }
 

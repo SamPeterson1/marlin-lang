@@ -1,2 +1,2 @@
-pub mod visit;
 pub mod resolver;
+pub mod compiler;

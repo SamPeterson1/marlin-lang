@@ -1,15 +1,17 @@
+use chumsky::span::SimpleSpan;
 use logos::Logos;
 
-use crate::lexer::{source_map::SourceMap, token::{PositionRange, Token}};
+use crate::lexer::{source_map::SourceMap, token::{Position, Token}};
 
-pub fn lex(source: &str) -> Vec<(Token, PositionRange)> {
+pub fn lex(source: &str) -> Vec<(Token, SimpleSpan<Position>)> {
     let source_map = SourceMap::new(source);
     Token::lexer(source).spanned()
         .map(|(token, span)| 
-            (token, PositionRange::new(
-                source_map.position(span.start),
-                source_map.position(span.end - 1),
-            ))
+            (token, SimpleSpan {
+                start: source_map.position(span.start),
+                end: source_map.position(span.end - 1),
+                context: ()
+            })
         ).filter_map(|(maybe_token, position)|
             match maybe_token {
                 Ok(token) => Some((token, position)),
