@@ -1,20 +1,22 @@
 use chumsky::{Parser, error::Rich, extra, input::IterInput, prelude::{choice, just}, select, span::{SimpleSpan, SimpleSpanned}};
 use serde::Serialize;
 
-use crate::{ast::{ASTNode, BlockExpr, expr::Expr}, lexer::{Position, Token}};
+use crate::{ast::{BlockExpr, ParsedTypeEnum, expr::Expr, statement::Statement}, compiler::type_checker::ResolvedType, lexer::{Position, Token}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoopExpr {
-    pub initial: Option<SimpleSpanned<Box<ASTNode>, Position>>,
+    pub initial: Option<SimpleSpanned<Box<Statement>, Position>>,
     pub condition: Option<SimpleSpanned<Box<Expr>, Position>>,
-    pub increment: Option<SimpleSpanned<Box<ASTNode>, Position>>,
+    pub increment: Option<SimpleSpanned<Box<Statement>, Position>>,
     pub body: SimpleSpanned<BlockExpr, Position>,
     pub label: Option<SimpleSpanned<String, Position>>,
+    /// Filled in by the type checker.
+    pub ty: Option<ResolvedType>,
 }
 
 impl LoopExpr {
     pub fn parser<'src, I>(
-        node: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, ASTNode, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
+        statement: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Statement, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
         expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
     ) -> impl Parser<
         'src,
@@ -28,7 +30,7 @@ impl LoopExpr {
         //for [: label] ([initialization]; [condition]; [increment]) { body }
         //while [: label] condition { body }
         //loop [: label] { body }
-        let body = BlockExpr::parser(node.clone()).spanned().boxed();
+        let body = BlockExpr::parser(statement.clone()).spanned().boxed();
 
         let label = just(Token::Colon)
             .ignore_then(select! { Token::Identifier(name) => name }.labelled("label").spanned())
@@ -36,11 +38,11 @@ impl LoopExpr {
 
         let condition = expr.clone().map(Box::new).spanned();
 
-        let increment = expr.clone().spanned().map(ASTNode::Expr).map(Box::new).spanned();
+        let increment = expr.clone().spanned().map(Statement::Expr).map(Box::new).spanned();
 
         // a node brings its own `;`, so without one the `;` stands alone
         let initial = choice((
-            node.map(Box::new).spanned().map(Some),
+            statement.map(Box::new).spanned().map(Some),
             just(Token::Semicolon).to(None),
         ));
 
@@ -60,6 +62,7 @@ impl LoopExpr {
                 increment,
                 body,
                 label,
+                ty: None,
             });
 
         let while_loop = just(Token::While)
@@ -72,6 +75,7 @@ impl LoopExpr {
                 increment: None,
                 body,
                 label,
+                ty: None,
             });
 
         let infinite_loop = just(Token::Loop)
@@ -83,6 +87,7 @@ impl LoopExpr {
                 increment: None,
                 body,
                 label,
+                ty: None,
             });
 
         choice((for_loop, while_loop, infinite_loop)).labelled("loop")

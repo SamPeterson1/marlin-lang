@@ -1,16 +1,17 @@
-use chumsky::{Parser, error::Rich, extra, input::IterInput, select, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, primitive::just, select, span::{SimpleSpan, SimpleSpanned}};
 use serde::Serialize;
 
 use crate::lexer::{Position, Token};
 
-#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ParsedTypeEnum {
     Integer, Double, Boolean, Char, Void,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct ParsedType {
     pub parsed_type: SimpleSpanned<ParsedTypeEnum, Position>,
+    pub pointer_levels: u32,
 }
 
 impl ParsedType {
@@ -31,7 +32,8 @@ impl ParsedType {
             Token::Void => ParsedTypeEnum::Void,
         }
         .spanned()
-        .map(|parsed_type| Self { parsed_type })
+        .then(just(Token::Star).repeated().count())
+        .map(|(parsed_type, star_count)| Self { parsed_type, pointer_levels: star_count as u32 })
         .labelled("type")
     }
 }

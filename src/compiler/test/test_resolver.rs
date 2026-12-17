@@ -33,7 +33,7 @@ fn collect_node(node: &ASTNode, out: &mut Vec<(String, VarId)>) {
 
 fn collect_declaration(declaration: &DeclarationExpr, out: &mut Vec<(String, VarId)>) {
     if let Some(expr) = &declaration.expr {
-        collect_node(&expr.inner, out);
+        collect_expr(&expr.inner, out);
     }
     out.push((declaration.identifier.inner.clone(), declaration.id.unwrap()));
 }
@@ -60,10 +60,16 @@ fn collect_expr(expr: &Expr, out: &mut Vec<(String, VarId)>) {
             }
         }
         Expr::If(if_expr) => {
-            collect_expr(&if_expr.condition.inner, out);
-            collect_node(&if_expr.success.inner, out);
-            if let Some(fail) = &if_expr.fail {
-                collect_node(&fail.inner, out);
+            for branch in &if_expr.branches {
+                collect_expr(&branch.condition.inner, out);
+                for statement in &branch.body.statements {
+                    collect_node(&statement.inner, out);
+                }
+            }
+            if let Some(otherwise) = &if_expr.otherwise {
+                for statement in &otherwise.statements {
+                    collect_node(&statement.inner, out);
+                }
             }
         }
         Expr::Block(block) => {

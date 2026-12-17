@@ -1,8 +1,8 @@
 use crate::{
     ast::{
-        Expr, IfExpr, PrimaryExpr,
+        Expr, IfBranch, IfExpr, PrimaryExpr,
         expr::BinaryOperator::Less,
-        test_utils::{node, binary, block_expr, boxed, expr_node, ident, int, parse_node, primary, sp, statement, var},
+        test_utils::{node, binary, block, boxed, expr_node, ident, int, parse_node, primary, sp, statement, var},
     },
     lexer::Token,
 };
@@ -17,9 +17,9 @@ fn test_if() {
     ];
 
     let if_expr = IfExpr {
-        condition: boxed(var("x", 1)),
-        success: boxed(expr_node(block_expr(vec![statement(expr_node(var("y", 3)), 4)], 2..=5))),
-        fail: None,
+        branches: vec![IfBranch { condition: boxed(var("x", 1)), body: block(vec![statement(expr_node(var("y", 3)), 4)], 2..=5) }],
+        otherwise: None,
+        parsed_type: None,
     };
     let expected = expr_node(sp(Expr::If(node(if_expr, 0..=5)), 0..=5));
 
@@ -37,9 +37,9 @@ fn test_if_else() {
     ];
 
     let if_expr = IfExpr {
-        condition: boxed(binary(var("a", 1), Less, 2, int(1, 3))),
-        success: boxed(expr_node(block_expr(vec![], 4..=5))),
-        fail: Some(boxed(expr_node(block_expr(vec![], 7..=8)))),
+        branches: vec![IfBranch { condition: boxed(binary(var("a", 1), Less, 2, int(1, 3))), body: block(vec![], 4..=5) }],
+        otherwise: Some(block(vec![], 7..=8)),
+        parsed_type: None,
     };
     let expected = expr_node(sp(Expr::If(node(if_expr, 0..=8)), 0..=8));
 
@@ -56,15 +56,13 @@ fn test_else_if_chain() {
         Token::Semicolon,
     ];
 
-    let else_if = IfExpr {
-        condition: boxed(var("b", 6)),
-        success: boxed(expr_node(block_expr(vec![], 7..=8))),
-        fail: Some(boxed(expr_node(block_expr(vec![], 10..=11)))),
-    };
     let if_expr = IfExpr {
-        condition: boxed(var("a", 1)),
-        success: boxed(expr_node(block_expr(vec![], 2..=3))),
-        fail: Some(boxed(expr_node(sp(Expr::If(node(else_if, 5..=11)), 5..=11)))),
+        branches: vec![
+            IfBranch { condition: boxed(var("a", 1)), body: block(vec![], 2..=3) },
+            IfBranch { condition: boxed(var("b", 6)), body: block(vec![], 7..=8) },
+        ],
+        otherwise: Some(block(vec![], 10..=11)),
+        parsed_type: None,
     };
     let expected = expr_node(sp(Expr::If(node(if_expr, 0..=11)), 0..=11));
 
@@ -88,9 +86,9 @@ fn test_if_as_value() {
     let tokens = vec![
         ident("y"), Token::Assignment,
         Token::If, ident("x"),
-        Token::LeftCurly, Token::Result, Token::IntLiteral(1), Token::Semicolon, Token::RightCurly,
+        Token::LeftCurly, Token::Result(0), Token::IntLiteral(1), Token::Semicolon, Token::RightCurly,
         Token::Else,
-        Token::LeftCurly, Token::Result, Token::IntLiteral(2), Token::Semicolon, Token::RightCurly,
+        Token::LeftCurly, Token::Result(0), Token::IntLiteral(2), Token::Semicolon, Token::RightCurly,
         Token::Semicolon,
     ];
 

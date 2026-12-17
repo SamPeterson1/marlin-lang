@@ -1,9 +1,11 @@
-use chumsky::{Parser, error::Rich, extra, input::IterInput, primitive::just, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::{Parser, error::Rich, extra, input::IterInput, select, span::{SimpleSpan, SimpleSpanned}};
 
 use crate::{ast::expr::Expr, lexer::{Position, Token}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResultStatement {
+    /// How many blocks beyond the nearest one to exit: 0 for `result`, 1 for `result!`, ...
+    pub depth: usize,
     pub expr: SimpleSpanned<Expr, Position>,
 }
 
@@ -19,10 +21,10 @@ impl ResultStatement {
     where
         I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
     {
-        // result expr
-        just(Token::Result)
-            .ignore_then(expr.spanned())
-            .map(|expr| Self { expr })
+        // result[!...] expr
+        select! { Token::Result(depth) => depth }
+            .then(expr.spanned())
+            .map(|(depth, expr)| Self { depth, expr })
             .labelled("result statement")
     }
 }

@@ -2,7 +2,7 @@ use chumsky::{Parser, error::Rich, extra, input::{Input, IterInput}, select, spa
 use chumsky::prelude::*;
 use serde::Serialize;
 
-use crate::{ast::ASTNode, lexer::{Position, PositionRange, Token}};
+use crate::{ast::ParsedTypeEnum, compiler::type_checker::ResolvedType, lexer::{Position, PositionRange, Token}};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {    
@@ -16,6 +16,8 @@ pub enum Literal {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiteralExpr {
     pub value: SimpleSpanned<Literal, Position>,
+    /// Filled in by the type checker.
+    pub ty: Option<ResolvedType>,
 }
 
 impl LiteralExpr {
@@ -36,7 +38,7 @@ impl LiteralExpr {
             Token::StringLiteral(value) => Literal::String(value),
         }
         .spanned()
-        .map(|value| Self { value })
+        .map(|value| Self { value, ty: None })
         .labelled("literal")
     }
 }

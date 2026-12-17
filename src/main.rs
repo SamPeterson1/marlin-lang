@@ -18,10 +18,10 @@ fn main() {
     
     let len = args.len();
 
-    if len != 2 {
+    if len != 1 {
         println!("Usage: marlinc [script]");
         process::exit(1);
     } else {
-        run::run_files(args[1].clone());
+        run::run_files(args[0].clone());
     }
 }

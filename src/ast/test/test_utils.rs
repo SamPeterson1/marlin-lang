@@ -79,7 +79,7 @@ fn math(expr: SimpleSpanned<Expr, Position>) -> SimpleSpanned<MathExpr, Position
 }
 
 pub fn literal(value: Literal, i: usize) -> SimpleSpanned<LiteralExpr, Position> {
-    sp(LiteralExpr { value: sp(value, i..=i) }, i..=i)
+    sp(LiteralExpr { value: sp(value, i..=i), parsed_type: None }, i..=i)
 }
 
 pub fn int(value: u64, i: usize) -> SimpleSpanned<Expr, Position> {
@@ -105,18 +105,18 @@ pub fn binary(
     right: SimpleSpanned<Expr, Position>,
 ) -> SimpleSpanned<Expr, Position> {
     let span = join(left.span, right.span);
-    let binary = BinaryExpr { left: boxed(math(left)), operator: sp(operator, op..=op), right: boxed(math(right)) };
+    let binary = BinaryExpr { left: boxed(math(left)), operator: sp(operator, op..=op), right: boxed(math(right)), parsed_type: None };
     Spanned { inner: Expr::Math(Spanned { inner: MathExpr::Binary(Spanned { inner: binary, span }), span }), span }
 }
 
 pub fn unary(operator: UnaryOperator, op: usize, expr: SimpleSpanned<Expr, Position>) -> SimpleSpanned<Expr, Position> {
     let span = join(span_of(op..=op), expr.span);
-    let unary = UnaryExpr { operator: sp(operator, op..=op), expr: boxed(math(expr)) };
+    let unary = UnaryExpr { operator: sp(operator, op..=op), expr: boxed(math(expr)), parsed_type: None };
     Spanned { inner: Expr::Math(Spanned { inner: MathExpr::Unary(Spanned { inner: unary, span }), span }), span }
 }
 
 pub fn block(statements: Vec<SimpleSpanned<ASTNode, Position>>, range: RangeInclusive<usize>) -> SimpleSpanned<BlockExpr, Position> {
-    node(BlockExpr { statements }, range)
+    node(BlockExpr { statements, parsed_type: None }, range)
 }
 
 pub fn block_expr(statements: Vec<SimpleSpanned<ASTNode, Position>>, range: RangeInclusive<usize>) -> SimpleSpanned<Expr, Position> {

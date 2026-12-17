@@ -22,6 +22,7 @@ fn test_loop() {
         increment: None,
         body: block(vec![statement(expr_node(var("x", 2)), 3)], 1..=4),
         label: None,
+        parsed_type: None,
     }, 0..=4);
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -38,6 +39,7 @@ fn test_labelled_loop() {
         increment: None,
         body: block(vec![], 3..=4),
         label: Some(sp("outer".to_string(), 2..=2)),
+        parsed_type: None,
     }, 0..=4);
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -57,6 +59,7 @@ fn test_while() {
         increment: None,
         body: block(vec![], 4..=5),
         label: None,
+        parsed_type: None,
     }, 0..=5);
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -76,6 +79,7 @@ fn test_labelled_while() {
         increment: None,
         body: block(vec![], 4..=5),
         label: Some(sp("outer".to_string(), 2..=2)),
+        parsed_type: None,
     }, 0..=5);
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -97,13 +101,14 @@ fn test_for() {
     let initial = boxed(statement(sp(ASTNode::Declaration(node(DeclarationExpr {
         identifier: sp("i".to_string(), 4..=4),
         declaration_type: parsed_type(ParsedTypeEnum::Integer, 3),
-        expr: Some(boxed(expr_node(int(0, 6)))),
+        expr: Some(boxed(int(0, 6))),
         id: None,
     }, 2..=6)), 2..=6), 7));
 
     let increment = boxed(sp(ASTNode::Expr(sp(Expr::Assignment(node(AssignmentExpr {
         assignee: boxed(var_expr("i", 12)),
         expr: boxed(binary(var("i", 14), Plus, 15, int(1, 16))),
+        parsed_type: None,
     }, 12..=16)), 12..=16)), 12..=16));
 
     let expected = loop_node(LoopExpr {
@@ -112,6 +117,7 @@ fn test_for() {
         increment: Some(increment),
         body: block(vec![], 18..=19),
         label: None,
+        parsed_type: None,
     }, 0..=19);
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -132,6 +138,7 @@ fn test_for_with_expression_increment() {
         increment: Some(boxed(expr_node(var("x", 5)))),
         body: block(vec![], 7..=8),
         label: None,
+        parsed_type: None,
     }, 0..=8);
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -153,6 +160,7 @@ fn test_empty_for() {
         increment: None,
         body: block(vec![], 7..=8),
         label: Some(sp("outer".to_string(), 2..=2)),
+        parsed_type: None,
     }, 0..=8);
 
     assert_eq!(parse_node(tokens), Ok(expected));

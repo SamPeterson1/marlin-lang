@@ -1,13 +1,13 @@
 use chumsky::{Parser, error::Rich, extra, input::IterInput, primitive::just, select, span::{SimpleSpan, SimpleSpanned}};
 use serde::Serialize;
 
-use crate::{ast::{ASTNode, ParsedType, VarId, expr::Expr}, lexer::{Position, Token}};
+use crate::{ast::{ParsedType, VarId, expr::Expr}, lexer::{Position, Token}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeclarationExpr {
     pub identifier: SimpleSpanned<String, Position>,
     pub declaration_type: SimpleSpanned<ParsedType, Position>,
-    pub expr: Option<SimpleSpanned<Box<ASTNode>, Position>>,
+    pub expr: Option<SimpleSpanned<Box<Expr>, Position>>,
     pub id: Option<VarId>,
 }
 
@@ -28,7 +28,7 @@ impl DeclarationExpr {
             .labelled("identifier")
             .spanned();
 
-        let value = expr.spanned().map(ASTNode::Expr).map(Box::new).spanned();
+        let value = expr.map(Box::new).spanned();
 
         just(Token::Let)
             .ignore_then(ParsedType::parser().spanned())

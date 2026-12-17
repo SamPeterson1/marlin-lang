@@ -3,21 +3,21 @@ use std::collections::HashMap;
 use chumsky::span::SimpleSpanned;
 
 use crate::{
-    ast::{ASTNode, BlockExpr, DeclarationExpr, Expr, LoopExpr, MathExpr, ParsedType, PrimaryExpr, VarExpr, VarId}, lexer::Position,
+    ast::{BlockExpr, CallExpr, DeclarationExpr, Expr, FnItem, LoopExpr, MathExpr, PrimaryExpr, Program, ProgramItem, Statement, VarExpr, VarId}, compiler::type_checker::ResolvedType, lexer::Position,
 };
 
 /// Gives every declaration a fresh `VarId`, and gives every var the id of the declaration it
 /// refers to: the one in the nearest enclosing scope with that name.
 pub struct Resolver {
     /// Innermost scope last. The bottom scope holds top-level declarations.
-    scopes: Vec<HashMap<String, (VarId, ParsedType)>>,
+    scopes: Vec<HashMap<String, (VarId, ResolvedType)>>,
     next_id: u32,
 }
 
 impl Resolver {
-    pub fn resolve(root: &mut [SimpleSpanned<ASTNode, Position>]) {
+    pub fn resolve(program: &mut Program) {
         let mut resolver = Self { scopes: vec![HashMap::new()], next_id: 0 };
-        root.iter_mut().for_each(|node| resolver.resolve_node(&mut node.inner));
+        resolver.resolve_program(program);
     }
 
     fn scoped<T>(&mut self, resolve: impl FnOnce(&mut Self) -> T) -> T {
@@ -27,12 +27,36 @@ impl Resolver {
         result
     }
 
-    fn resolve_node(&mut self, node: &mut ASTNode) {
-        match node {
-            ASTNode::Declaration(declaration) => self.resolve_declaration(&mut declaration.inner),
-            ASTNode::Result(result) => self.resolve_expr(&mut result.expr.inner),
-            ASTNode::Expr(expr) => self.resolve_expr(&mut expr.inner),
-            ASTNode::Print(print) => self.resolve_expr(&mut print.expr.inner),
+    fn resolve_program(&mut self, program: &mut Program) { 
+        for item in &mut program.items {
+            match item {
+                ProgramItem::Fn(fn_item) => self.resolve_fn_item(fn_item),
+            }
+        }
+    }
+
+    fn resolve_fn_item(&mut self, fn_item: &mut FnItem) {
+        // all args share one scope around the body (which is a scope of its own, so it can shadow them)
+        self.scoped(|resolver| {
+            for arg in &mut fn_item.args {
+                let id = VarId(resolver.next_id);
+                resolver.next_id += 1;
+                arg.1 = Some(id);
+                let scope = resolver.scopes.last_mut().expect("pushed by scoped");
+                if scope.insert(arg.0.inner.clone(), (id, arg.2.into())).is_some() {
+                    panic!("argument `{}` is declared twice", arg.0.inner);
+                }
+            }
+            resolver.resolve_block(&mut fn_item.body);
+        });
+    }
+
+    fn resolve_statement(&mut self, statement: &mut Statement) {
+        match statement {
+            Statement::Declaration(declaration) => self.resolve_declaration(&mut declaration.inner),
+            Statement::Result(result) => self.resolve_expr(&mut result.expr.inner),
+            Statement::Expr(expr) => self.resolve_expr(&mut expr.inner),
+            Statement::Print(print) => self.resolve_expr(&mut print.expr.inner),
         }
     }
 
@@ -42,13 +66,13 @@ impl Resolver {
 
         // the initializer is resolved before the name is declared, so `let int x = x` reads the outer `x`
         if let Some(expr) = &mut declaration.expr {
-            self.resolve_node(&mut expr.inner);
+            self.resolve_expr(&mut expr.inner);
         }
         declaration.id = Some(id);
 
         let name = &declaration.identifier.inner;
         let scope = self.scopes.last_mut().expect("the bottom scope is never popped");
-        if scope.insert(name.clone(), (id, declaration.declaration_type.inner.clone())).is_some() {
+        if scope.insert(name.clone(), (id, declaration.declaration_type.inner.into())).is_some() {
             panic!("`{name}` is already declared in this scope");
         }
     }
@@ -56,14 +80,18 @@ impl Resolver {
     fn resolve_var(&mut self, var: &mut VarExpr) {
         let name = &var.name.inner;
 
-        let (id, parsed_type) = self.scopes
+        let (id, mut ty) = self.scopes
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).cloned())
             .unwrap_or_else(|| panic!("`{name}` is not declared"));
 
+        if var.is_address_of {
+            ty.ptr_levels += 1;
+        }
+
         var.id = Some(id);
-        var.parsed_type = Some(parsed_type);
+        var.ty = Some(ty);
     }
 
     fn resolve_expr(&mut self, expr: &mut Expr) {
@@ -74,10 +102,12 @@ impl Resolver {
             }
             Expr::Loop(loop_expr) => self.resolve_loop(&mut loop_expr.inner),
             Expr::If(if_expr) => {
-                self.resolve_expr(&mut if_expr.condition.inner);
-                self.resolve_node(&mut if_expr.success.inner);
-                if let Some(fail) = &mut if_expr.fail {
-                    self.resolve_node(&mut fail.inner);
+                for branch in &mut if_expr.inner.branches {
+                    self.resolve_expr(&mut branch.condition.inner);
+                    self.resolve_block(&mut branch.body.inner);
+                }
+                if let Some(otherwise) = &mut if_expr.inner.otherwise {
+                    self.resolve_block(&mut otherwise.inner);
                 }
             }
             Expr::Block(block) => self.resolve_block(&mut block.inner),
@@ -94,27 +124,35 @@ impl Resolver {
             MathExpr::Unary(unary) => self.resolve_math(&mut unary.expr.inner),
             MathExpr::Primary(primary) => match &mut primary.inner {
                 PrimaryExpr::Literal(_) => {}
+                PrimaryExpr::Call(call) => self.resolve_call(&mut call.inner),
                 PrimaryExpr::Var(var) => self.resolve_var(&mut var.inner),
                 PrimaryExpr::Parens(expr) => self.resolve_expr(&mut expr.inner),
+                PrimaryExpr::Alloc(_) => {}
             },
         }
     }
 
+    fn resolve_call(&mut self, call: &mut CallExpr) {
+        for expr in &mut call.args {
+            self.resolve_expr(expr);
+        }
+    }
+
     fn resolve_block(&mut self, block: &mut BlockExpr) {
-        self.scoped(|resolver| block.statements.iter_mut().for_each(|statement| resolver.resolve_node(&mut statement.inner)));
+        self.scoped(|resolver| block.statements.iter_mut().for_each(|statement| resolver.resolve_statement(&mut statement.inner)));
     }
 
     // a for-loop's initializer is visible in its condition, increment and body, but not after the loop
     fn resolve_loop(&mut self, loop_expr: &mut LoopExpr) {
         self.scoped(|resolver| {
             if let Some(initial) = &mut loop_expr.initial {
-                resolver.resolve_node(&mut initial.inner);
+                resolver.resolve_statement(&mut initial.inner);
             }
             if let Some(condition) = &mut loop_expr.condition {
                 resolver.resolve_expr(&mut condition.inner);
             }
             if let Some(increment) = &mut loop_expr.increment {
-                resolver.resolve_node(&mut increment.inner);
+                resolver.resolve_statement(&mut increment.inner);
             }
             resolver.resolve_block(&mut loop_expr.body.inner);
         });

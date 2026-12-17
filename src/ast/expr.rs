@@ -6,8 +6,10 @@ use chumsky::{input::IterInput, span::SimpleSpanned};
 use chumsky::prelude::*;
 use chumsky::pratt::*;
 
-use crate::ast::{ASTNode, AssignmentExpr, BlockExpr, IfExpr, LoopExpr};
+use crate::ast::statement::Statement;
+use crate::ast::{AssignmentExpr, BlockExpr, IfExpr, LoopExpr, ParsedTypeEnum};
 use crate::ast::primary_expr::PrimaryExpr;
+use crate::compiler::type_checker::ResolvedType;
 use crate::lexer::Token;
 use crate::{lexer::Position};
 
@@ -66,6 +68,8 @@ pub struct BinaryExpr {
     pub left: SimpleSpanned<Box<MathExpr>, Position>,
     pub operator: SimpleSpanned<BinaryOperator, Position>,
     pub right: SimpleSpanned<Box<MathExpr>, Position>,
+    /// Filled in by the type checker.
+    pub ty: Option<ResolvedType>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +98,8 @@ impl TryFrom<Token> for UnaryOperator {
 pub struct UnaryExpr {
     pub operator: SimpleSpanned<UnaryOperator, Position>,
     pub expr: SimpleSpanned<Box<MathExpr>, Position>,
+    /// Filled in by the type checker.
+    pub ty: Option<ResolvedType>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +130,7 @@ impl MathExpr {
             move |left, op, right, extra| {
                 let span = extra.span();
                 let operator = Spanned { inner: op.inner.try_into().unwrap(), span: op.span };
-                let binary = BinaryExpr { left: Spanned { inner: Box::new(left.inner), span: left.span }, operator, right: Spanned { inner: Box::new(right.inner), span: right.span } };
+                let binary = BinaryExpr { left: Spanned { inner: Box::new(left.inner), span: left.span }, operator, right: Spanned { inner: Box::new(right.inner), span: right.span }, ty: None };
                 Spanned { inner: MathExpr::Binary(Spanned { inner: binary, span }), span }
             }
         }
@@ -137,7 +143,7 @@ impl MathExpr {
             move |op, expr, extra| {
                 let span = extra.span();
                 let operator = Spanned { inner: op.inner.try_into().unwrap(), span: op.span };
-                let unary = UnaryExpr { operator, expr: Spanned { inner: Box::new(expr.inner), span: expr.span } };
+                let unary = UnaryExpr { operator, expr: Spanned { inner: Box::new(expr.inner), span: expr.span }, ty: None };
                 Spanned { inner: MathExpr::Unary(Spanned { inner: unary, span }), span }
             }
         }
@@ -150,7 +156,7 @@ impl MathExpr {
             move |expr, op, extra| {
                 let span = extra.span();
                 let operator = Spanned { inner: op.inner.try_into().unwrap(), span: op.span };
-                let unary = UnaryExpr { operator, expr: Spanned { inner: Box::new(expr.inner), span: expr.span } };
+                let unary = UnaryExpr { operator, expr: Spanned { inner: Box::new(expr.inner), span: expr.span }, ty: None };
                 Spanned { inner: MathExpr::Unary(Spanned { inner: unary, span }), span }
             }
         }
@@ -227,7 +233,7 @@ pub enum Expr {
 
 impl Expr {
     pub fn parser<'src, I>(
-        node: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, ASTNode, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
+        statement: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Statement, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
     ) -> impl Parser<
         'src,
         IterInput<I, SimpleSpan<Position>>,
@@ -239,9 +245,9 @@ impl Expr {
     {
         recursive(|expr| {
             choice((
-                LoopExpr::parser(node.clone(), expr.clone()).spanned().map(Self::Loop),
-                IfExpr::parser(node.clone(), expr.clone()).spanned().map(Self::If),
-                BlockExpr::parser(node).spanned().map(Self::Block),
+                LoopExpr::parser(statement.clone(), expr.clone()).spanned().map(Self::Loop),
+                IfExpr::parser(statement.clone(), expr.clone()).spanned().map(Self::If),
+                BlockExpr::parser(statement).spanned().map(Self::Block),
                 AssignmentExpr::parser(expr.clone()).spanned().map(Self::Assignment),
                 MathExpr::parser(expr).spanned().map(Self::Math),
             ))

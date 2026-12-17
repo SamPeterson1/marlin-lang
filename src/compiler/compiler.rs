@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::Hash;
 
 use chrono::format::Parsed;
 use chumsky::span::{SimpleSpan, SimpleSpanned, Spanned};
@@ -10,313 +11,387 @@ use inkwell::module::Module;
 use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
 use logos::Span;
 
-use crate::ast::{AssignmentExpr, BinaryExpr, BinaryOperator, Expr, IfExpr, Literal, LiteralExpr, MathExpr, ParsedType, ParsedTypeEnum, PrimaryExpr, PrintExpr, ResultStatement, UnaryExpr, UnaryOperator};
+use crate::ast::{AllocExpr, AssignmentExpr, BinaryExpr, BinaryOperator, CallExpr, Expr, FnItem, IfExpr, Literal, LiteralExpr, MathExpr, ParsedType, ParsedTypeEnum, PrimaryExpr, PrintExpr, Program, ProgramItem, ResultStatement, Statement, UnaryExpr, UnaryOperator};
+use crate::compiler::mir::{self, CallInstruction, Instruction, LiteralValue, LoadInstruction, MirBlock, MirBlockId, MirContext, MirFunction, MirFunctionId, MirType, MirValueId};
+use crate::compiler::type_checker::{ResolvedType, ResolvedTypeEnum};
 use crate::{
-    ast::{ASTNode, BlockExpr, DeclarationExpr, LoopExpr, VarExpr, VarId},
+    ast::{BlockExpr, DeclarationExpr, LoopExpr, VarExpr, VarId},
     lexer::Position,
 };
 
-pub struct Compiler<'ctx> {
-    context: &'ctx Context,
-    module: Module<'ctx>,
-    builder: Builder<'ctx>,
-    vars: HashMap<VarId, PointerValue<'ctx>>,
-    putchar: FunctionValue<'ctx>,
-    main: FunctionValue<'ctx>,
+pub struct Compiler {
+    mir_context: MirContext,
+    vars: HashMap<VarId, MirValueId>,
+    fn_names: HashMap<String, MirFunctionId>,
+    current_function: Option<String>,
+    /// The blocks `result` can exit, innermost last.
+    block_stack: Vec<MirBlockId>,
 }
 
-impl<'ctx> Compiler<'ctx> {
-    pub fn new(context: &'ctx Context) -> Self {
-        let module = context.create_module("my_module");
-        let builder = context.create_builder();
-        let function_type = context.void_type().fn_type(&[], false);
-        let main = module.add_function("main", function_type, None);
-        let block = context.append_basic_block(main, "entry");
-        builder.position_at_end(block);
-
-        let putchar = {
-            let i32_type = context.i32_type();
-            let putchar_type = i32_type.fn_type(&[context.i32_type().into()], false);
-            module.add_function("putchar", putchar_type, None)
-        };
-
+impl Compiler {
+    pub fn new() -> Self {
+        let mut context = MirContext::new();
+        let body = context.alloc_block("main_body");
         Self {
-            context,
-            module,
-            builder,
+            mir_context: context,
             vars: HashMap::new(),
-            putchar,
-            main,
+            fn_names: HashMap::new(),
+            current_function: None,
+            block_stack: vec![body],
         }
     }
 
-    pub fn compile(&mut self, root: &[SimpleSpanned<ASTNode, Position>]) {
-        root.iter().for_each(|node| { self.compile_node(&node.inner); });
-        self.builder.build_return(None);
-
-        //save to file
-        self.module.print_to_file("output.ll").expect("Failed to write LLVM IR to file");
+    pub fn compile(mut self, program: &mut Program) -> MirContext {
+        self.compile_program(program);
+        self.mir_context
     }
 }
 
-impl<'ast, 'ctx> Compiler<'ctx> {
-    fn compile_var(&mut self, node: &'ast VarExpr) -> BasicValueEnum<'ctx> {
-        let id = node.id.expect("resolved");
-        let ptr = *self.vars.get(&id).expect("Variable not found");
-        
-        match *node.parsed_type.as_ref().expect("resolved").parsed_type {
-            ParsedTypeEnum::Integer => {
-                self.builder.build_load(self.context.i64_type(), ptr, &format!("load_int{}", id)).unwrap()
-            },
-            ParsedTypeEnum::Double => {
-                self.builder.build_load(self.context.f64_type(), ptr, &format!("load_double{}", id)).unwrap()
-            },
-            ParsedTypeEnum::Boolean => {
-                self.builder.build_load(self.context.bool_type(), ptr, &format!("load_bool{}", id)).unwrap()
-            },
-            ParsedTypeEnum::Char => {
-                self.builder.build_load(self.context.i64_type(), ptr, &format!("load_char{}", id)).unwrap()
-            },
-            ParsedTypeEnum::Void => {
-                panic!("Cannot load a variable of type void");
-            },
-        }
-    }
-
-    fn compile_declaration(&mut self, node: &'ast DeclarationExpr) {
-        let id = node.id.expect("resolved");
-        let name = &format!("var{}", id);
-        let var = match *node.declaration_type.parsed_type {
-            ParsedTypeEnum::Integer => {
-                self.builder.build_alloca(self.context.i64_type(), name).unwrap()
-            },
-            ParsedTypeEnum::Double => {
-                self.builder.build_alloca(self.context.f64_type(), name).unwrap()
-            },
-            ParsedTypeEnum::Boolean => {
-                self.builder.build_alloca(self.context.bool_type(), name).unwrap()
-            },
-            ParsedTypeEnum::Char => {
-                self.builder.build_alloca(self.context.i64_type(), name).unwrap()
-            },
-            ParsedTypeEnum::Void => {
-                panic!("Cannot declare a variable of type void");
-            },
-        };
-
-        if let Some(expr) = &node.expr {
-            let value = self.compile_node(&expr.inner).expect("an initializer has a value");
-            self.builder.build_store(var, value).unwrap();
-        }
-
-
-        self.vars.insert(id, var);
-    }
-
-    /// Statements produce no value; an expression statement produces its value.
-    fn compile_node(&mut self, node: &'ast ASTNode) -> Option<BasicValueEnum<'ctx>> {
-        match node {
-            ASTNode::Declaration(declaration) => { self.compile_declaration(&declaration.inner); None },
-            ASTNode::Result(result) => { self.compile_result(&result.inner); None },
-            ASTNode::Expr(expr) => self.compile_expr(&expr.inner),
-            ASTNode::Print(print) => { self.compile_print(&print.inner); None },
-        }
-    }
-
-    fn compile_assignment(&mut self, node: &'ast AssignmentExpr) -> BasicValueEnum<'ctx> {
-        let id = node.assignee.inner.id.expect("resolved");
-        let ptr = *self.vars.get(&id).expect("Variable not found");
-
-        let value = self.compile_expr(&node.expr.inner).unwrap();
-        self.builder.build_store(ptr, value);
-        value
-    }
-
-    fn compile_result(&mut self, node: &'ast ResultStatement) {
-        unimplemented!()
-    }
-
-    fn compile_expr(&mut self, node: &'ast Expr) -> Option<BasicValueEnum<'ctx>> {
-        match node {
-            Expr::Assignment(assignment) => Some(self.compile_assignment(&assignment.inner)),
-            Expr::Loop(loop_expr) => self.compile_loop(&loop_expr.inner),
-            Expr::If(if_expr) => self.compile_if(&if_expr.inner),
-            Expr::Block(block) => self.compile_block(&block.inner),
-            Expr::Math(math) => self.compile_math(&math.inner),
-        }
-    }
-
-    fn compile_math(&mut self, node: &'ast MathExpr) -> Option<BasicValueEnum<'ctx>> {
-        match node {
-            MathExpr::Binary(binary) => Some(self.compile_binary(&binary.inner)),
-            MathExpr::Unary(unary) => Some(self.compile_unary(&unary.inner)),
-            MathExpr::Primary(primary) => self.compile_primary(&primary.inner),
-        }
-    }
-
-    fn compile_binary(&mut self, node: &'ast BinaryExpr) -> BasicValueEnum<'ctx> {
-        let right_block = self.context.append_basic_block(self.main, "right");
-        let merge_block = self.context.append_basic_block(self.main, "merge");
-        let left = self.compile_math(&node.left.inner).unwrap();
-        let left_end_block = self.builder.get_insert_block().unwrap();
-
-        if node.operator.inner == BinaryOperator::And {
-            self.builder.build_conditional_branch(left.into_int_value(), right_block, merge_block).unwrap();
-        } else if node.operator.inner == BinaryOperator::Or {
-            self.builder.build_conditional_branch(left.into_int_value(), merge_block, right_block).unwrap();
+impl<'ast> Compiler {
+    fn resolved_type_to_mir_type(resolved_type: ResolvedType) -> MirType {
+        if resolved_type.ptr_levels > 0 {
+            MirType::Ptr
         } else {
-            self.builder.build_unconditional_branch(right_block).unwrap();
-        }
-
-        self.builder.position_at_end(right_block);
-        let right = self.compile_math(&node.right.inner).unwrap();
-        let right_end_block = self.builder.get_insert_block().unwrap();
-
-        let (left, right) = (left.into_int_value(), right.into_int_value());
-
-
-        let eval: BasicValueEnum<'ctx> = match node.operator.inner {
-            BinaryOperator::And => self.builder.build_and(left, right, "and").unwrap().into(),
-            BinaryOperator::Or => self.builder.build_or(left, right, "or").unwrap().into(),
-            BinaryOperator::Plus => self.builder.build_int_add(left, right, "add").unwrap().into(),
-            BinaryOperator::Minus => self.builder.build_int_sub(left, right, "sub").unwrap().into(),
-            BinaryOperator::Times => self.builder.build_int_mul(left, right, "mul").unwrap().into(),
-            BinaryOperator::Divide => self.builder.build_int_signed_div(left, right, "div").unwrap().into(),
-            BinaryOperator::Modulo => self.builder.build_int_signed_rem(left, right, "rem").unwrap().into(),
-            BinaryOperator::BitwiseAnd => self.builder.build_and(left, right, "bitand").unwrap().into(),
-            BinaryOperator::BitwiseOr => self.builder.build_or(left, right, "bitor").unwrap().into(),
-            BinaryOperator::BitwiseXor => self.builder.build_xor(left, right, "bitxor").unwrap().into(),
-            BinaryOperator::LeftShift => self.builder.build_left_shift(left, right, "shl").unwrap().into(),
-            BinaryOperator::RightShift => self.builder.build_right_shift(left, right, true, "shr").unwrap().into(),
-            BinaryOperator::Equal => self.builder.build_int_compare(IntPredicate::EQ, left, right, "eq").unwrap().into(),
-            BinaryOperator::NotEqual => self.builder.build_int_compare(IntPredicate::NE, left, right, "ne").unwrap().into(),
-            BinaryOperator::Less => self.builder.build_int_compare(IntPredicate::SLT, left, right, "lt").unwrap().into(),
-            BinaryOperator::LessEqual => self.builder.build_int_compare(IntPredicate::SLE, left, right, "le").unwrap().into(),
-            BinaryOperator::Greater => self.builder.build_int_compare(IntPredicate::SGT, left, right, "gt").unwrap().into(),
-            BinaryOperator::GreaterEqual => self.builder.build_int_compare(IntPredicate::SGE, left, right, "ge").unwrap().into(),
-        };
-        self.builder.build_unconditional_branch(merge_block).unwrap();
-
-        self.builder.position_at_end(merge_block);
-
-
-        let phi = self.builder.build_phi(eval.get_type(), "phi").unwrap();
-
-        if matches!(node.operator.inner, BinaryOperator::And | BinaryOperator::Or) {
-            phi.add_incoming(&[(&left, left_end_block)]);
-        } 
-        phi.add_incoming(&[(&eval, right_end_block)]);
-
-        phi.as_basic_value()
-    }
-
-    fn compile_unary(&mut self, node: &'ast UnaryExpr) -> BasicValueEnum<'ctx> {
-        let expr = self.compile_math(&node.expr.inner).unwrap();
-        let expr = expr.into_int_value();
-
-        match node.operator.inner {
-            UnaryOperator::BitwiseNot => self.builder.build_not(expr, "not").unwrap().into(),
-            UnaryOperator::Negative => self.builder.build_int_neg(expr, "neg").unwrap().into(),
-            UnaryOperator::Not => self.builder.build_int_compare(IntPredicate::EQ, expr, self.context.bool_type().const_int(0, false), "not").unwrap().into(),
-            UnaryOperator::Deref => unimplemented!(),
-        }
-    }
-
-    fn compile_primary(&mut self, node: &'ast PrimaryExpr) -> Option<BasicValueEnum<'ctx>> {
-        match node {
-            PrimaryExpr::Literal(literal) => Some(self.compile_literal(&literal.inner)),
-            PrimaryExpr::Var(var) => Some(self.compile_var(&var.inner)),
-            PrimaryExpr::Parens(expr) => self.compile_expr(&expr.inner),
-        }
-    }
-
-    fn compile_literal(&mut self, node: &'ast LiteralExpr) -> BasicValueEnum<'ctx> {
-        match *node.value {
-            Literal::Int(value) => {
-                self.context.i64_type().const_int(value as u64, false).into()
-            },
-            Literal::Double(value) => {
-                self.context.f64_type().const_float(value).into()
-            },
-            Literal::Bool(value) => {
-                self.context.bool_type().const_int(value as u64, false).into()
-            },
-            Literal::Char(value) => {
-                self.context.i64_type().const_int(value as u64, false).into()
-            },
-            Literal::String(_) => {
-                unimplemented!()
+            match resolved_type.base_ty {
+                ResolvedTypeEnum::Integer => MirType::I64,
+                ResolvedTypeEnum::Double => MirType::F64,
+                ResolvedTypeEnum::Boolean => MirType::I1,
+                ResolvedTypeEnum::Char => MirType::I8,
+                ResolvedTypeEnum::Void => MirType::Void,
             }
         }
     }
 
-    fn compile_loop(&mut self, node: &'ast LoopExpr) -> Option<BasicValueEnum<'ctx>> {
-        if let Some(initial) = &node.initial {
-            self.compile_node(&initial.inner);
+    fn compile_program(&mut self, program: &mut Program) {
+        for item in &mut program.items {
+            self.compile_item(item);
+        }
+    }
+
+    fn compile_item(&mut self, item: &mut ProgramItem) {
+        match item {
+            ProgramItem::Fn(fn_item) => self.compile_fn_item(fn_item)
+        }
+    }
+
+    fn compile_fn_item(&mut self, fn_item: &mut FnItem) {
+        let mut mir_fn = MirFunction {
+            allocs: Vec::new(),
+            args: Vec::new(),
+            body: self.mir_context.alloc_block("fn_body"),
+            ty: Self::resolved_type_to_mir_type(fn_item.ret_ty.into()),
+            ret_val: None,
+        };
+
+        let body = mir_fn.body;
+
+        for (name, var_id, ty) in &mut fn_item.args {
+            let arg_value = self.mir_context.alloc_value(Self::resolved_type_to_mir_type((*ty).into()), name.inner.clone());
+            mir_fn.args.push(arg_value);
+            self.vars.insert(var_id.unwrap(), arg_value);
         }
 
-        let loop_condition_block = self.context.append_basic_block(self.main, "loop_condition");
-        let loop_body_block = self.context.append_basic_block(self.main, "loop_body");
-        let loop_end_block = self.context.append_basic_block(self.main, "loop_end");
+        self.mir_context.fns.insert(fn_item.name.inner.clone(), mir_fn);
+        self.current_function = Some(fn_item.name.inner.clone());
 
-        self.builder.build_unconditional_branch(loop_condition_block).unwrap();
-        self.builder.position_at_end(loop_condition_block);
-        
-        if let Some(condition) = &node.condition {
-            let condition_result = self.compile_expr(condition).unwrap().into_int_value();
-            self.builder.build_conditional_branch(condition_result, loop_body_block, loop_end_block).unwrap();
+        let ret_val = self.compile_block(&fn_item.body, body);
+        self.mir_context.fns.get_mut(&fn_item.name.inner).unwrap().ret_val = Some(ret_val);
+    }
+
+    fn compile_var(&mut self, node: &'ast VarExpr, block: MirBlockId) -> MirValueId {
+        let id = node.id.expect("resolved");
+        println!("Compile var: {:?}", node);
+        let ptr = *self.vars.get(&id).expect("Variable not found");
+
+        if node.is_address_of {
+            ptr
         } else {
-            self.builder.build_unconditional_branch(loop_body_block).unwrap();
+            let result_ty = Self::resolved_type_to_mir_type(node.ty.expect("resolved"));
+            self.mir_context.build_load(block, ptr, result_ty, "load")
+        }
+    }
+
+    fn compile_declaration(&mut self, node: &'ast DeclarationExpr, block: MirBlockId) {
+        let id = node.id.expect("resolved");
+        let var_ty = Self::resolved_type_to_mir_type(node.declaration_type.inner.into());
+        let ptr = self.mir_context.build_alloc(self.current_function.clone().unwrap(), var_ty, "decl");
+
+        if let Some(expr) = &node.expr {
+            let value = self.compile_expr(&expr.inner, block);
+            self.mir_context.build_store(block, ptr, value);
         }
 
-        self.builder.position_at_end(loop_body_block);
-        self.compile_block(&node.body);
+        self.vars.insert(id, ptr);
+    }
+
+    fn compile_statement(&mut self, node: &'ast Statement, block: MirBlockId) {
+        match node {
+            Statement::Declaration(declaration) => { self.compile_declaration(&declaration.inner, block); },
+            Statement::Result(result) => { self.compile_result(&result.inner, block); },
+            Statement::Expr(expr) => { self.compile_expr(&expr.inner, block); },
+            Statement::Print(print) => { self.compile_print(&print.inner, block); },
+        };
+    }
+
+    fn compile_assignment(&mut self, node: &'ast AssignmentExpr, block: MirBlockId) -> MirValueId {
+        let id = node.assignee.inner.id.expect("resolved");
+        let mut ptr = *self.vars.get(&id).expect("Variable not found");
+
+        if node.is_deref {
+            ptr = self.mir_context.build_load(block, ptr, MirType::Ptr, "lvalue");
+        }
+
+        let value = self.compile_expr(&node.expr.inner, block);
+        self.mir_context.build_store(block, ptr, value);
+        value
+    }
+
+    fn compile_result(&mut self, node: &'ast ResultStatement, block: MirBlockId) {
+        let value = self.compile_expr(&node.expr, block);
+        let dest = self.block_stack.len().checked_sub(node.depth + 1)
+            .map(|index| self.block_stack[index])
+            .unwrap_or_else(|| panic!("result{} has no block to exit", "!".repeat(node.depth)));
+        self.mir_context.build_exit(block, dest, value);
+    }
+
+    fn compile_expr(&mut self, node: &'ast Expr, block: MirBlockId) -> MirValueId {
+        match node {
+            Expr::Assignment(assignment) => self.compile_assignment(&assignment.inner, block),
+            Expr::Loop(loop_expr) => self.compile_loop(&loop_expr.inner, block),
+            Expr::If(if_expr) => self.compile_if(&if_expr.inner, block),
+            Expr::Block(block_expr) => self.compile_block(&block_expr.inner, block),
+            Expr::Math(math) => self.compile_math(&math.inner, block),
+        }
+    }
+
+    fn compile_math(&mut self, node: &'ast MathExpr, block: MirBlockId) -> MirValueId {
+        match node {
+            MathExpr::Binary(binary) => self.compile_binary(&binary.inner, block),
+            MathExpr::Unary(unary) => self.compile_unary(&unary.inner, block),
+            MathExpr::Primary(primary) => self.compile_primary(&primary.inner, block),
+        }
+    }
+
+    fn compile_binary(&mut self, node: &'ast BinaryExpr, block: MirBlockId) -> MirValueId {
+        let operator = match node.operator.inner {
+            BinaryOperator::And => mir::BinaryOperator::BitAnd,
+            BinaryOperator::Or => mir::BinaryOperator::BitOr,
+            BinaryOperator::Plus => mir::BinaryOperator::Add,
+            BinaryOperator::Minus => mir::BinaryOperator::Sub,
+            BinaryOperator::Times => mir::BinaryOperator::Mul,
+            BinaryOperator::Divide => mir::BinaryOperator::Div,
+            BinaryOperator::Modulo => mir::BinaryOperator::Rem,
+            BinaryOperator::BitwiseAnd => mir::BinaryOperator::BitAnd,
+            BinaryOperator::BitwiseOr => mir::BinaryOperator::BitOr,
+            BinaryOperator::BitwiseXor => mir::BinaryOperator::BitXor,
+            BinaryOperator::LeftShift => mir::BinaryOperator::Shl,
+            BinaryOperator::RightShift => mir::BinaryOperator::Shr,
+            BinaryOperator::Equal => mir::BinaryOperator::Eq,
+            BinaryOperator::NotEqual => mir::BinaryOperator::Ne,
+            BinaryOperator::Less => mir::BinaryOperator::Lt,
+            BinaryOperator::LessEqual => mir::BinaryOperator::Le,
+            BinaryOperator::Greater => mir::BinaryOperator::Gt,
+            BinaryOperator::GreaterEqual => mir::BinaryOperator::Ge,
+        };
+
+        let left = self.compile_math(&node.left, block);
+        let false_value = self.mir_context.build_constant(block, LiteralValue::I1(false), "zero");
+        let short_circuit = match node.operator.inner {
+            BinaryOperator::And => self.mir_context.build_binary(block, left, false_value, mir::BinaryOperator::Eq, "short_circuit"),
+            BinaryOperator::Or => self.mir_context.build_binary(block, left, false_value, mir::BinaryOperator::Ne, "short_circuit"),
+            _ => false_value
+        };
+
+        let result_ty = match operator {
+            mir::BinaryOperator::Eq | mir::BinaryOperator::Ne | mir::BinaryOperator::Ge | mir::BinaryOperator::Gt | mir::BinaryOperator::Le | mir::BinaryOperator::Lt => MirType::I1,
+            _ => self.mir_context.value(left).ty
+        };
+
+        let (true_block, false_block, result) = self.mir_context.build_choice(block, short_circuit, result_ty, "merge");
+
+        let mut right = self.compile_math(&node.right, false_block);
+
+        fn math_expr_ty(math_expr: &MathExpr) -> ResolvedType {
+            match math_expr {
+                MathExpr::Binary(binary_expr) => binary_expr.inner.ty.unwrap(),
+                MathExpr::Unary(unary_expr) => unary_expr.inner.ty.unwrap(),
+                MathExpr::Primary(primary_expr) => match &primary_expr.inner {
+                    PrimaryExpr::Call(call_expr) => call_expr.ty.unwrap(),
+                    PrimaryExpr::Literal(literal_expr) => literal_expr.ty.unwrap(),
+                    PrimaryExpr::Var(var_expr) => var_expr.ty.unwrap(),
+                    PrimaryExpr::Parens(expr) => expr_ty(expr),
+                    PrimaryExpr::Alloc(alloc_expr) => alloc_expr.ty.unwrap()
+                }
+            }
+        }
+
+        fn expr_ty(expr: &Expr) -> ResolvedType {
+            match expr {
+                Expr::Assignment(assignment_expr) => assignment_expr.ty.unwrap(),
+                Expr::Block(block_expr) => block_expr.ty.unwrap(),
+                Expr::If(if_expr) => if_expr.ty.unwrap(),
+                Expr::Math(math_expr) => math_expr_ty(math_expr),
+                Expr::Loop(loop_expr) => loop_expr.ty.unwrap(),
+            }
+        }
+
+        let left_ty = math_expr_ty(&node.left);
+
+        if left_ty.ptr_levels > 0 {
+            let elem_sz_bytes = if left_ty.ptr_levels > 1 {
+                8
+            } else {
+                match left_ty.base_ty {
+                    ResolvedTypeEnum::Boolean => 1,
+                    ResolvedTypeEnum::Char => 1,
+                    ResolvedTypeEnum::Double => 8,
+                    ResolvedTypeEnum::Integer => 8,
+                    ResolvedTypeEnum::Void => 1,
+                }
+            };
+
+            let elem_sz_value = self.mir_context.build_constant(false_block, LiteralValue::I64(elem_sz_bytes), "elem_sz_bytes");
+            println!("Elem_sz_value {:?} old right {:?}", elem_sz_value, right);
+            right = self.mir_context.build_binary(false_block, right, elem_sz_value, mir::BinaryOperator::Mul, "offset");
+            println!("New right {:?}", right);
+        }
+
+        let binary_value = self.mir_context.build_binary(false_block, left, right, operator, "binary");
+        self.mir_context.build_exit(false_block, false_block, binary_value);
+        self.mir_context.build_exit(true_block, true_block, left);
+
+        result
+    }
+
+    fn compile_unary(&mut self, node: &'ast UnaryExpr, block: MirBlockId) -> MirValueId {
+        let operand = self.compile_math(&node.expr.inner, block);
+
+        match *node.operator {
+            UnaryOperator::BitwiseNot | UnaryOperator::Not => self.mir_context.build_unary(block, operand, mir::UnaryOperator::Not, "unary"),
+            UnaryOperator::Negative => self.mir_context.build_unary(block, operand, mir::UnaryOperator::Neg, "unary"),
+            UnaryOperator::Deref => {
+                self.mir_context.build_load(block, operand, Self::resolved_type_to_mir_type(node.ty.unwrap()), "ptr_load")
+            }
+        }
+    }
+
+    fn compile_primary(&mut self, node: &'ast PrimaryExpr, block: MirBlockId) -> MirValueId {
+        match node {
+            PrimaryExpr::Call(call) => self.compile_call(&*call, block),
+            PrimaryExpr::Literal(literal) => self.compile_literal(&*literal, block),
+            PrimaryExpr::Var(var) => self.compile_var(&*var, block),
+            PrimaryExpr::Parens(expr) => self.compile_expr(&*expr, block),
+            PrimaryExpr::Alloc(alloc) => self.compile_alloc(&*alloc),
+        }
+    }
+
+    fn compile_alloc(&mut self, node: &'ast AllocExpr) -> MirValueId {
+        let mut alloc_ty = node.ty.unwrap();
+        alloc_ty.ptr_levels -= 1;
+        self.mir_context.build_array_alloc(self.current_function.clone().unwrap(), Self::resolved_type_to_mir_type(alloc_ty), node.size as u32, "alloc")
+    }
+
+    fn compile_call(&mut self, node: &'ast CallExpr, block: MirBlockId) -> MirValueId {
+        let mut args = Vec::new();
         
+        for arg in &node.args {
+            args.push(self.compile_expr(arg, block));
+        }
+
+        let dest = self.mir_context.alloc_value(Self::resolved_type_to_mir_type(node.ty.unwrap()), "call_result");
+        self.mir_context.block_mut(block).instructions.push(Instruction::Call(CallInstruction {
+            fn_name: node.fn_name.inner.clone(),
+            arguments: args,
+            dest
+        }));
+
+        dest
+    }
+
+    fn compile_literal(&mut self, node: &'ast LiteralExpr, block: MirBlockId) -> MirValueId {
+        let value = match *node.value {
+            Literal::Int(value) => LiteralValue::I64(value as i64), //TODO: stupid
+            Literal::Double(value) => LiteralValue::F64(value),
+            Literal::Bool(value) => LiteralValue::I1(value),
+            Literal::Char(value) => LiteralValue::I8(value),
+            Literal::String(ref value) => LiteralValue::String(value.clone()),
+        };
+
+        self.mir_context.build_constant(block, value, "literal")
+    }
+
+    fn compile_loop(&mut self, node: &'ast LoopExpr, block: MirBlockId) -> MirValueId {
+        if let Some(initial) = &node.initial {
+            self.compile_statement(&*initial, block);
+        }
+
+        let (loop_block, loop_value) = self.mir_context.build_block(block, Self::resolved_type_to_mir_type(node.ty.expect("type checked")), "loop");
+        self.block_stack.push(loop_block);
+
+        if let Some(condition) = &node.condition {
+            let result = self.compile_expr(&condition, loop_block);
+            let done = self.mir_context.build_unary(loop_block, result, mir::UnaryOperator::Not, "loop_done");
+            // leaving because the condition failed gives the loop no value
+            self.mir_context.build_conditional_exit(loop_block, loop_block, done, None);
+        }
+
+        // the body is the loop block itself, so `result` in it exits the loop
+        self.compile_statements(&node.body, loop_block);
+
         if let Some(increment) = &node.increment {
-            self.compile_node(increment);
+            self.compile_statement(&*increment, loop_block);
         }
 
-        self.builder.build_unconditional_branch(loop_condition_block).unwrap();
-        self.builder.position_at_end(loop_end_block);
-        
-        None
+        self.mir_context.build_jump(loop_block, loop_block);
+        self.block_stack.pop();
+
+        loop_value
     }
 
-    fn compile_if(&mut self, node: &'ast IfExpr) -> Option<BasicValueEnum<'ctx>> {
-        let condition = self.compile_expr(&node.condition.inner).unwrap();
-        let true_block = self.context.append_basic_block(self.main, "if_true");
-        let false_block = self.context.append_basic_block(self.main, "if_false");
-        let merge_block = self.context.append_basic_block(self.main, "if_merge");
+    /// The whole if / else-if / else chain is one Choice, so every body is one level deep for `result`.
+    /// Its arms compile into their own blocks, and the Choice goes into `block` after them.
+    fn compile_if(&mut self, node: &'ast IfExpr, block: MirBlockId) -> MirValueId {
+        let mut arms = vec![];
+        for branch in &node.branches {
+            // conditions are not exit targets, so their block is not pushed
+            let condition_block = self.mir_context.alloc_block("if_condition");
+            let condition = self.compile_expr(&branch.condition, condition_block);
 
-        self.builder.build_conditional_branch(condition.into_int_value(), true_block, false_block).unwrap();
-
-        self.builder.position_at_end(true_block);
-        self.compile_node(&node.success.inner);
-        self.builder.build_unconditional_branch(merge_block).unwrap();
-
-        self.builder.position_at_end(false_block);
-        if let Some(fail) = &node.fail {
-            self.compile_node(&fail.inner);
-        }
-        self.builder.build_unconditional_branch(merge_block).unwrap();
-
-        self.builder.position_at_end(merge_block);
-
-        None
-    }
-
-    fn compile_block(&mut self, node: &'ast BlockExpr) -> Option<BasicValueEnum<'ctx>> {
-        for statement in &node.statements {
-            self.compile_node(&statement.inner);
+            let body = self.mir_context.alloc_block("if_body");
+            self.compile_body(&branch.body, body);
+            arms.push(mir::ChoiceArm { condition_block, condition, body });
         }
 
-        None
+        let otherwise = node.otherwise.as_ref().map(|otherwise| {
+            let body = self.mir_context.alloc_block("if_else");
+            self.compile_body(otherwise, body);
+            body
+        });
+
+        self.mir_context.build_choice_chain(block, arms, otherwise, Self::resolved_type_to_mir_type(node.ty.expect("type checked")), "if")
     }
 
-    fn compile_print(&mut self, node: &'ast PrintExpr) {
-        let value = self.compile_expr(&node.expr.inner).unwrap();
-        // putchar takes an i32: widens i1/i8, narrows i64 (keeping the low byte that putchar prints)
-        let value = self.builder.build_int_cast_sign_flag(value.into_int_value(), self.context.i32_type(), false, "to_i32").unwrap();
-        self.builder.build_call(self.putchar, &[value.into()], "putchar").unwrap();
+    fn compile_block(&mut self, node: &'ast BlockExpr, block: MirBlockId) -> MirValueId {
+        let (inner_block, block_result) = self.mir_context.build_block(block, Self::resolved_type_to_mir_type(node.ty.expect("type checked")), "block");
+        self.compile_body(node, inner_block);
+        block_result
+    }
+
+    /// Compiles `body` into `into` as a block that `result` exits.
+    fn compile_body(&mut self, body: &'ast BlockExpr, into: MirBlockId) {
+        self.block_stack.push(into);
+        self.compile_statements(body, into);
+        self.block_stack.pop();
+    }
+
+    fn compile_statements(&mut self, body: &'ast BlockExpr, into: MirBlockId) {
+        for statement in &body.statements {
+            self.compile_statement(&statement.inner, into);
+        }
+    }
+
+    fn compile_print(&mut self, node: &'ast PrintExpr, block: MirBlockId) {
+        let value = self.compile_expr(&*node.expr, block);
+        self.mir_context.build_putc(block, value);
     }
 }

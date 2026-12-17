@@ -14,6 +14,7 @@ fn test_assignment() {
     let expected = ASTNode::Expr(sp(Expr::Assignment(node(AssignmentExpr {
         assignee: boxed(var_expr("x", 0)),
         expr: boxed(int(1, 2)),
+        parsed_type: None,
     }, 0..=2)), 0..=2));
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -26,6 +27,7 @@ fn test_assignment_of_expression() {
     let expected = ASTNode::Expr(sp(Expr::Assignment(node(AssignmentExpr {
         assignee: boxed(var_expr("x", 0)),
         expr: boxed(binary(var("x", 2), Plus, 3, int(1, 4))),
+        parsed_type: None,
     }, 0..=4)), 0..=4));
 
     assert_eq!(parse_node(tokens), Ok(expected));
@@ -54,10 +56,12 @@ fn test_chained_assignment_nests_right() {
     let inner = sp(Expr::Assignment(node(AssignmentExpr {
         assignee: boxed(var_expr("y", 2)),
         expr: boxed(int(1, 4)),
+        parsed_type: None,
     }, 2..=4)), 2..=4);
     let expected = ASTNode::Expr(sp(Expr::Assignment(node(AssignmentExpr {
         assignee: boxed(var_expr("x", 0)),
         expr: boxed(inner),
+        parsed_type: None,
     }, 0..=4)), 0..=4));
 
     assert_eq!(parse_node(tokens), Ok(expected));

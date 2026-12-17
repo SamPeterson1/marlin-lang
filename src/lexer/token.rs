@@ -247,8 +247,12 @@ pub enum Token {
     #[token("break")]
     Break, 
 
-    #[token("result")]
-    Result, 
+    #[token("alloc")]
+    Alloc,
+
+    /// `result`, `result!`, `result!!`, ...: the number of `!` is how many blocks further out to exit.
+    #[regex("result!*", |lex| lex.slice().len() - "result".len())]
+    Result(usize),
 
     #[token("return")]
     Return, 
@@ -330,6 +334,7 @@ fn parse_char(chars: &mut impl Iterator<Item = char>) -> Result<Option<char>, To
                 'n' => '\n',
                 't' => '\t',
                 'r' => '\r',
+                '0' => '\0',
                 '\\' => '\\',
                 '"' => '"',
                 '\'' => '\'',

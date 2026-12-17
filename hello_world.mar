@@ -1,23 +1,76 @@
-if (1 == 2) {
-    print 'A';
-} else {
-    print 'B';
-};
+fn print_str(str: char*) -> void {
+    let int i = 0;
+    while (*(str + i) != '\0') {
+        putchar(*(str + i));
+        i = i + 1;
+    };
+}
 
-print 'H';
-print 'e';
-print 'l';
-print 'l';
-print 'o';
-print ',';
-print ' ';
-print 'w';
-print 'o';
-print 'r';
-print 'l';
-print 'd';
-print '!';
+fn add(a: int, b: int) -> int {
+    result a + b;
+}
 
-for (let int i = 'A'; i <= 'Z'; i = i + 1) {
-    print i;
-};
+fn main() -> int {
+    let char *test = alloc char[6];
+    let char *test_assign = test;
+    *test_assign = 'T';
+    test_assign = test_assign + 1;
+    *test_assign = 'e';
+    test_assign = test_assign + 1;
+    *test_assign = 's';
+    test_assign = test_assign + 1;
+    *test_assign = 't';
+    test_assign = test_assign + 1;
+    *test_assign = '\n';
+    test_assign = test_assign + 1;
+    *test_assign = '\0';
+
+    print_str(test);
+
+    let char c = 'P';
+    let char *c_ptr = &c;
+    let char **c_ptr_ptr = &c_ptr;
+    print **c_ptr_ptr;
+
+    let char *str = "Hello, world!\n";
+    print_str(str);
+
+    if (1 == 2) {
+        print 'A';
+    } else {
+        print 'B';
+    };
+
+    if (add(1, 3) == 1 + 3) {
+        print '\n';
+        print 'Y';
+        print 'a';
+        print 'y';
+        print '!';
+        print '\n';
+    } else {
+        print 'F';
+    };
+
+    print 'H';
+    print 'e';
+    print 'l';
+    print 'l';
+    print 'o';
+    print ',';
+    print ' ';
+    print 'w';
+    print 'o';
+    print 'r';
+    print 'l';
+    print 'd';
+    print '!';
+
+    for (let char i = 'A'; i <= 'Z'; i = i + '1' - '0') {
+        print i;
+    };
+
+    result 0;
+}
+
+

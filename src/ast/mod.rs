@@ -1,6 +1,8 @@
 mod assignment_expr;
 mod block_expr;
+mod call_expr;
 mod declaration_expr;
+mod fn_item;
 mod if_expr;
 mod literal_expr;
 mod loop_expr;
@@ -8,19 +10,22 @@ mod parsed_type;
 mod primary_expr;
 mod print_expr;
 mod result_statement;
+mod statement;
 mod var_expr;
 mod expr;
+mod alloc_expr;
 
 #[cfg(test)]
 #[path = "test/test_utils.rs"]
 pub(crate) mod test_utils;
 
+pub use alloc_expr::AllocExpr;
 pub use assignment_expr::AssignmentExpr;
 pub use block_expr::BlockExpr;
-use chumsky::{Parser, error::Rich, extra, input::IterInput, prelude::{choice, just, recursive}, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, prelude::{choice, just, recursive}, span::{SimpleSpan, SimpleSpanned}};
 pub use declaration_expr::DeclarationExpr;
 pub use expr::{BinaryExpr, BinaryOperator, Expr, MathExpr, UnaryExpr, UnaryOperator};
-pub use if_expr::IfExpr;
+pub use if_expr::{IfBranch, IfExpr};
 pub use literal_expr::{Literal, LiteralExpr};
 pub use loop_expr::LoopExpr;
 pub use parsed_type::{ParsedType, ParsedTypeEnum};
@@ -28,23 +33,26 @@ pub use primary_expr::PrimaryExpr;
 pub use print_expr::PrintExpr;
 pub use result_statement::ResultStatement;
 pub use var_expr::{VarExpr, VarId};
-
+pub use statement::Statement;
+pub use fn_item::FnItem;
+pub use call_expr::CallExpr;
 
 use serde::Serialize;
 use std::sync::Mutex;
 
-use crate::lexer::{Position, Token};
-
+use crate::{lexer::{Position, Token}};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ASTNode {
-    Declaration(SimpleSpanned<DeclarationExpr, Position>),
-    Result(SimpleSpanned<ResultStatement, Position>),
-    Expr(SimpleSpanned<Expr, Position>),
-    Print(SimpleSpanned<PrintExpr, Position>),
+pub enum ProgramItem {
+    Fn(FnItem)
 }
 
-impl ASTNode {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub items: Vec<ProgramItem>
+}
+
+impl Program {
     pub fn parser<'src, I>() -> impl Parser<
         'src,
         IterInput<I, SimpleSpan<Position>>,
@@ -54,20 +62,7 @@ impl ASTNode {
     where
         I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
     {
-        // `node` is the recursive handle passed down to every parser that contains statements
-        recursive(|node| {
-            let expr = Expr::parser(node).boxed();
-
-            // every statement ends in `;`
-            choice((
-                DeclarationExpr::parser(expr.clone()).spanned().map(Self::Declaration),
-                ResultStatement::parser(expr.clone()).spanned().map(Self::Result),
-                PrintExpr::parser(expr.clone()).spanned().map(Self::Print),
-                expr.spanned().map(Self::Expr),
-            ))
-                .then_ignore(just(Token::Semicolon))
-                .labelled("AST node")
-        })
+        FnItem::parser().map(|item| ProgramItem::Fn(item)).repeated().collect().map(|items| Program { items })
     }
 }
 
