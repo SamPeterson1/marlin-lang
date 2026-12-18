@@ -1,17 +1,21 @@
 use std::fmt::Debug;
 
 use chumsky::extra::ParserExtra;
+use chumsky::input::IterInput;
 use chumsky::input::MapExtra;
-use chumsky::{input::IterInput, span::SimpleSpanned};
-use chumsky::prelude::*;
 use chumsky::pratt::*;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::ast::statement::Statement;
-use crate::ast::{AssignmentExpr, BlockExpr, IfExpr, LoopExpr, ParsedTypeEnum};
+use crate::ast::AssignmentExpr;
+use crate::ast::BlockExpr;
+use crate::ast::IfExpr;
+use crate::ast::LoopExpr;
 use crate::ast::primary_expr::PrimaryExpr;
+use crate::ast::statement::Statement;
 use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
 use crate::lexer::Token;
-use crate::{lexer::Position};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BinaryOperator {
@@ -75,6 +79,7 @@ pub struct BinaryExpr {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UnaryOperator {
     Deref,
+    AddressOf,
     Not,
     Negative,
     BitwiseNot,
@@ -86,6 +91,7 @@ impl TryFrom<Token> for UnaryOperator {
     fn try_from(value: Token) -> Result<Self, Self::Error> {
         match value {
             Token::Star => Ok(UnaryOperator::Deref),
+            Token::Ampersand => Ok(UnaryOperator::AddressOf),
             Token::Not => Ok(UnaryOperator::Not),
             Token::Minus => Ok(UnaryOperator::Negative),
             Token::Tilda => Ok(UnaryOperator::BitwiseNot),
@@ -161,7 +167,33 @@ impl MathExpr {
             }
         }
 
-        PrimaryExpr::parser(expr).spanned().map(MathExpr::Primary).spanned().pratt((
+        // a[i] is sugar for *(a + i)
+        fn fold_index<'src, I, E>() -> impl Fn(Spanned<MathExpr, I::Span>, Spanned<SimpleSpanned<Box<Expr>, Position>, I::Span>, &mut MapExtra<'src, '_, I, E>) -> Spanned<MathExpr, I::Span> + Clone
+        where
+            I: Input<'src, Span = SimpleSpan<Position>>,
+            E: ParserExtra<'src, I>,
+        {
+            move |base, index, extra| {
+                let span = extra.span();
+                let brackets = index.span;
+                let index = index.inner;
+                let right = MathExpr::Primary(Spanned { span: index.span, inner: PrimaryExpr::Parens(index) });
+                let sum = BinaryExpr {
+                    left: Spanned { inner: Box::new(base.inner), span: base.span },
+                    operator: Spanned { inner: BinaryOperator::Plus, span: brackets },
+                    right: Spanned { inner: Box::new(right), span: brackets },
+                    ty: None,
+                };
+                let deref = UnaryExpr {
+                    operator: Spanned { inner: UnaryOperator::Deref, span: brackets },
+                    expr: Spanned { inner: Box::new(MathExpr::Binary(Spanned { inner: sum, span })), span },
+                    ty: None,
+                };
+                Spanned { inner: MathExpr::Unary(Spanned { inner: deref, span }), span }
+            }
+        }
+
+        PrimaryExpr::parser(expr.clone()).spanned().map(MathExpr::Primary).spanned().pratt((
             infix(
                 Associativity::Left(0),
                 just(Token::Or).spanned(),
@@ -214,8 +246,14 @@ impl MathExpr {
             ),
             prefix(
                 10,
-                one_of(&[Token::Star, Token::Not, Token::Minus, Token::Tilda]).spanned(),
+                one_of(&[Token::Star, Token::Ampersand, Token::Not, Token::Minus, Token::Tilda]).spanned(),
                 fold_unary_prefix()
+            ),
+            // binds tighter than the prefixes, so *p[1] is *(p[1]) and &p[1] is &(p[1])
+            postfix(
+                11,
+                expr.map(Box::new).spanned().delimited_by(just(Token::LeftSquare), just(Token::RightSquare)).spanned(),
+                fold_index()
             ),
         ))
         .map(|expr: SimpleSpanned<MathExpr, Position>| expr.inner)
@@ -247,8 +285,8 @@ impl Expr {
             choice((
                 LoopExpr::parser(statement.clone(), expr.clone()).spanned().map(Self::Loop),
                 IfExpr::parser(statement.clone(), expr.clone()).spanned().map(Self::If),
-                BlockExpr::parser(statement).spanned().map(Self::Block),
-                AssignmentExpr::parser(expr.clone()).spanned().map(Self::Assignment),
+                BlockExpr::parser(statement.clone()).spanned().map(Self::Block),
+                AssignmentExpr::parser(expr.clone(), statement).spanned().map(Self::Assignment),
                 MathExpr::parser(expr).spanned().map(Self::Math),
             ))
         })

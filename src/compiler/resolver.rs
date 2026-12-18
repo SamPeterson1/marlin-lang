@@ -1,10 +1,19 @@
 use std::collections::HashMap;
 
-use chumsky::span::SimpleSpanned;
-
-use crate::{
-    ast::{BlockExpr, CallExpr, DeclarationExpr, Expr, FnItem, LoopExpr, MathExpr, PrimaryExpr, Program, ProgramItem, Statement, VarExpr, VarId}, compiler::type_checker::ResolvedType, lexer::Position,
-};
+use crate::ast::BlockExpr;
+use crate::ast::CallExpr;
+use crate::ast::DeclarationExpr;
+use crate::ast::Expr;
+use crate::ast::FnItem;
+use crate::ast::LoopExpr;
+use crate::ast::MathExpr;
+use crate::ast::PrimaryExpr;
+use crate::ast::Program;
+use crate::ast::ProgramItem;
+use crate::ast::Statement;
+use crate::ast::VarExpr;
+use crate::ast::VarId;
+use crate::compiler::type_checker::ResolvedType;
 
 /// Gives every declaration a fresh `VarId`, and gives every var the id of the declaration it
 /// refers to: the one in the nearest enclosing scope with that name.
@@ -86,9 +95,7 @@ impl Resolver {
             .find_map(|scope| scope.get(name).cloned())
             .unwrap_or_else(|| panic!("`{name}` is not declared"));
 
-        if var.is_address_of {
-            ty.ptr_levels += 1;
-        }
+        ty.is_lvalue = true;
 
         var.id = Some(id);
         var.ty = Some(ty);
@@ -97,7 +104,7 @@ impl Resolver {
     fn resolve_expr(&mut self, expr: &mut Expr) {
         match expr {
             Expr::Assignment(assignment) => {
-                self.resolve_var(&mut assignment.inner.assignee.inner);
+                self.resolve_math(&mut assignment.inner.assignee.inner);
                 self.resolve_expr(&mut assignment.inner.expr.inner);
             }
             Expr::Loop(loop_expr) => self.resolve_loop(&mut loop_expr.inner),

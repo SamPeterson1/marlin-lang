@@ -1,7 +1,8 @@
-use crate::{
-    ast::test_utils::{expr_node, ident, parse_node, var},
-    lexer::Token,
-};
+use crate::ast::test_utils::expr_node;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::var;
+use crate::lexer::Token;
 
 #[test]
 fn test_bare_expression() {

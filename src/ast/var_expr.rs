@@ -1,9 +1,12 @@
 use std::fmt::Display;
 
-use chumsky::{Parser, error::Rich, extra, input::IterInput, primitive::just, select, span::{SimpleSpan, SimpleSpanned}};
-use serde::Serialize;
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::ParsedTypeEnum, compiler::type_checker::ResolvedType, lexer::{Position, Token}};
+use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VarId(pub u32);
@@ -17,7 +20,6 @@ impl Display for VarId {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VarExpr {
     pub name: SimpleSpanned<String, Position>,
-    pub is_address_of: bool,
     pub id: Option<VarId>,
     pub ty: Option<ResolvedType>,
 }
@@ -32,12 +34,11 @@ impl VarExpr {
     where
         I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
     {
-        just(Token::Ampersand).or_not().then(
         select! {
             Token::Identifier(name) => name
         }
-            .spanned())
-            .map(|(ampersand, name): (Option<Token>, SimpleSpanned<String, Position>)| Self { name, is_address_of: ampersand.is_some(), id: None, ty: None })
+            .spanned()
+            .map(|name: SimpleSpanned<String, Position>| Self { name, id: None, ty: None })
             .labelled("variable")
     }
 }

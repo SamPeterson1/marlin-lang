@@ -1,7 +1,14 @@
-use chumsky::{Parser, error::Rich, extra, input::IterInput, prelude::choice, primitive::just, span::{SimpleSpan, SimpleSpanned}};
-use serde::Serialize;
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::{AllocExpr, Expr, LiteralExpr, VarExpr, call_expr::CallExpr}, lexer::{Position, Token}};
+use crate::ast::AllocExpr;
+use crate::ast::Expr;
+use crate::ast::LiteralExpr;
+use crate::ast::VarExpr;
+use crate::ast::call_expr::CallExpr;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PrimaryExpr {

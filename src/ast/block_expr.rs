@@ -1,6 +1,11 @@
-use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, primitive::just, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::{ParsedTypeEnum, statement::Statement}, compiler::type_checker::ResolvedType, lexer::{Position, Token}};
+use crate::ast::statement::Statement;
+use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockExpr {

@@ -1,9 +1,11 @@
-use std::{borrow::{Borrow, BorrowMut}, cmp, fmt::{self, Display}, ops::{Deref, DerefMut}};
+use std::cmp;
+use std::fmt;
+use std::fmt::Display;
+
+use logos::Lexer;
+use logos::Logos;
 use ordered_float::NotNan;
 use serde::Serialize;
-use logos::{Lexer, Logos};
-
-use crate::lexer::source_map::SourceMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Position {

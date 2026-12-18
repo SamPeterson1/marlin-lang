@@ -22,25 +22,33 @@ pub(crate) mod test_utils;
 pub use alloc_expr::AllocExpr;
 pub use assignment_expr::AssignmentExpr;
 pub use block_expr::BlockExpr;
-use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, prelude::{choice, just, recursive}, span::{SimpleSpan, SimpleSpanned}};
+pub use call_expr::CallExpr;
 pub use declaration_expr::DeclarationExpr;
-pub use expr::{BinaryExpr, BinaryOperator, Expr, MathExpr, UnaryExpr, UnaryOperator};
-pub use if_expr::{IfBranch, IfExpr};
-pub use literal_expr::{Literal, LiteralExpr};
+pub use expr::BinaryExpr;
+pub use expr::BinaryOperator;
+pub use expr::Expr;
+pub use expr::MathExpr;
+pub use expr::UnaryExpr;
+pub use expr::UnaryOperator;
+pub use fn_item::FnItem;
+pub use if_expr::IfExpr;
+pub use literal_expr::Literal;
+pub use literal_expr::LiteralExpr;
 pub use loop_expr::LoopExpr;
-pub use parsed_type::{ParsedType, ParsedTypeEnum};
+pub use parsed_type::ParsedType;
+pub use parsed_type::ParsedTypeEnum;
 pub use primary_expr::PrimaryExpr;
 pub use print_expr::PrintExpr;
 pub use result_statement::ResultStatement;
-pub use var_expr::{VarExpr, VarId};
 pub use statement::Statement;
-pub use fn_item::FnItem;
-pub use call_expr::CallExpr;
+pub use var_expr::VarExpr;
+pub use var_expr::VarId;
 
-use serde::Serialize;
-use std::sync::Mutex;
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
 
-use crate::{lexer::{Position, Token}};
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProgramItem {

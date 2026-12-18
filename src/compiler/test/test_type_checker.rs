@@ -1,10 +1,14 @@
 use logos::Logos;
 
-use crate::{
-    ast::{ASTNode, Expr, ParsedTypeEnum::{self, *}, test_utils::{parse_node, sp}},
-    compiler::{resolver::Resolver, type_checker::TypeChecker},
-    lexer::Token,
-};
+use crate::ast::ASTNode;
+use crate::ast::Expr;
+use crate::ast::ParsedTypeEnum;
+use crate::ast::ParsedTypeEnum::*;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::sp;
+use crate::compiler::resolver::Resolver;
+use crate::compiler::type_checker::TypeChecker;
+use crate::lexer::Token;
 
 /// Lexes, parses, resolves and type checks `source`, a single block statement, returning the block's type.
 fn check(source: &str) -> ParsedTypeEnum {

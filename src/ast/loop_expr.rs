@@ -1,7 +1,13 @@
-use chumsky::{Parser, error::Rich, extra, input::IterInput, prelude::{choice, just}, select, span::{SimpleSpan, SimpleSpanned}};
-use serde::Serialize;
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::{BlockExpr, ParsedTypeEnum, expr::Expr, statement::Statement}, compiler::type_checker::ResolvedType, lexer::{Position, Token}};
+use crate::ast::BlockExpr;
+use crate::ast::expr::Expr;
+use crate::ast::statement::Statement;
+use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoopExpr {

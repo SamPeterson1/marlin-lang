@@ -1,11 +1,19 @@
-use crate::{
-    ast::{
-        Expr, IfBranch, IfExpr, PrimaryExpr,
-        expr::BinaryOperator::Less,
-        test_utils::{node, binary, block, boxed, expr_node, ident, int, parse_node, primary, sp, statement, var},
-    },
-    lexer::Token,
-};
+use crate::ast::Expr;
+use crate::ast::IfExpr;
+use crate::ast::expr::BinaryOperator::Less;
+use crate::ast::if_expr::IfBranch;
+use crate::ast::test_utils::binary;
+use crate::ast::test_utils::block;
+use crate::ast::test_utils::boxed;
+use crate::ast::test_utils::expr_node;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::int;
+use crate::ast::test_utils::node;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::sp;
+use crate::ast::test_utils::statement;
+use crate::ast::test_utils::var;
+use crate::lexer::Token;
 
 #[test]
 fn test_if() {

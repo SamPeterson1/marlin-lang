@@ -1,7 +1,13 @@
-use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, primitive::just, select, span::{SimpleSpan, SimpleSpanned}};
-use slog_async::OverflowStrategy::Block;
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::{BlockExpr, ParsedType, VarId, statement::Statement}, lexer::{Position, Token}};
+use crate::ast::BlockExpr;
+use crate::ast::ParsedType;
+use crate::ast::VarId;
+use crate::ast::statement::Statement;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnItem {

@@ -1,14 +1,35 @@
-use std::{collections::HashMap, hash::Hash};
+use std::collections::HashMap;
 
-use chumsky::span::{SimpleSpan, SimpleSpanned};
+use chumsky::span::SimpleSpan;
 
-use crate::{
-    ast::{
-        AllocExpr, AssignmentExpr, BinaryExpr, BinaryOperator, BlockExpr, CallExpr, DeclarationExpr, Expr, FnItem, IfExpr, Literal, LiteralExpr, LoopExpr, MathExpr, ParsedType, ParsedTypeEnum, PrimaryExpr, Program, ProgramItem, Statement, UnaryExpr, UnaryOperator, VarExpr,
-    }, lexer::Position,
-};
+use crate::ast::AllocExpr;
+use crate::ast::AssignmentExpr;
+use crate::ast::BinaryExpr;
+use crate::ast::BinaryOperator;
+use crate::ast::BlockExpr;
+use crate::ast::CallExpr;
+use crate::ast::DeclarationExpr;
+use crate::ast::Expr;
+use crate::ast::FnItem;
+use crate::ast::IfExpr;
+use crate::ast::Literal;
+use crate::ast::LiteralExpr;
+use crate::ast::LoopExpr;
+use crate::ast::MathExpr;
+use crate::ast::ParsedType;
+use crate::ast::ParsedTypeEnum;
+use crate::ast::PrimaryExpr;
+use crate::ast::Program;
+use crate::ast::ProgramItem;
+use crate::ast::Statement;
+use crate::ast::UnaryExpr;
+use crate::ast::UnaryOperator;
+use crate::lexer::Position;
 
-use ResolvedTypeEnum::{Boolean, Char, Double, Integer, Void};
+use ResolvedTypeEnum::Boolean;
+use ResolvedTypeEnum::Char;
+use ResolvedTypeEnum::Double;
+use ResolvedTypeEnum::Integer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedTypeEnum {
@@ -19,7 +40,8 @@ impl From<ResolvedTypeEnum> for ResolvedType {
     fn from(value: ResolvedTypeEnum) -> Self {
         Self {
             base_ty: value,
-            ptr_levels: 0
+            ptr_levels: 0,
+            is_lvalue: false,
         }
     }
 }
@@ -40,16 +62,33 @@ impl From<ParsedType> for ResolvedType {
     fn from(value: ParsedType) -> Self {
         Self {
             base_ty: value.parsed_type.inner.into(),
-            ptr_levels: value.pointer_levels
+            ptr_levels: value.pointer_levels,
+            is_lvalue: false,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct ResolvedType {
     pub base_ty: ResolvedTypeEnum,
     pub ptr_levels: u32,
+    pub is_lvalue: bool,
 }
+
+impl ResolvedType {
+    /// The type of a computed or copied value, which has no address to assign to.
+    fn as_rvalue(self) -> Self {
+        Self { is_lvalue: false, ..self }
+    }
+}
+
+impl PartialEq for ResolvedType {
+    fn eq(&self, other: &Self) -> bool {
+        self.base_ty == other.base_ty && self.ptr_levels == other.ptr_levels
+    }
+}
+impl Eq for ResolvedType {}
+
 
 #[derive(Clone)]
 pub struct FnType {
@@ -65,7 +104,7 @@ pub struct TypeChecker {
     /// The type each block `result` can exit yields so far, innermost last. None until a `result` exits it.
     /// Pushed and popped exactly where the compiler pushes its `block_stack`, so `result!...` depths line up.
     block_stack: Vec<Option<ResolvedType>>,
-    fn_types: HashMap<String, FnType> //TODO: hacky
+    fn_types: HashMap<String, FnType>, //TODO: hacky
 }
 
 fn at(span: &SimpleSpan<Position>) -> &Position {
@@ -76,7 +115,7 @@ impl TypeChecker {
     pub fn check(program: &mut Program) {
         // the bottom entry is the function body; nothing reads its type yet
         let mut checker = Self { block_stack: vec![None], fn_types: HashMap::new() };
-        checker.fn_types.insert("putchar".to_string(), FnType { ret_type: ResolvedType { base_ty: ResolvedTypeEnum::Void, ptr_levels: 0 }, arg_types: vec![ResolvedTypeEnum::Char.into()]});
+        checker.fn_types.insert("putchar".to_string(), FnType { ret_type: ResolvedType { base_ty: ResolvedTypeEnum::Void, ptr_levels: 0, is_lvalue: false }, arg_types: vec![ResolvedTypeEnum::Char.into()]});
         checker.check_program(program);
     }
 
@@ -134,7 +173,7 @@ impl TypeChecker {
             Statement::Result(result) => {
                 let depth = result.inner.depth;
                 let expr = &mut result.inner.expr;
-                let ty = self.check_expr(&mut expr.inner);
+                let ty = self.check_expr(&mut expr.inner).as_rvalue();
                 Self::expect_value(ty, &expr.span, "a result");
 
                 let index = self.block_stack.len().checked_sub(depth + 1)
@@ -178,20 +217,18 @@ impl TypeChecker {
     }
 
     fn check_assignment(&mut self, assignment: &mut AssignmentExpr) -> ResolvedType {
-        let assignee = &assignment.assignee.inner;
-        let mut declared = assignee.ty.expect("resolved");
+        let assignee = self.check_math(&mut assignment.assignee.inner);
 
-        if assignment.is_deref {
-            if declared.ptr_levels == 0 { panic!("Deref non ptr"); }
-            declared.ptr_levels -= 1;
+        if !assignee.is_lvalue {
+            panic!("Assignment to non-lvalue");
         }
 
-        let ty = self.check_expr(&mut assignment.expr.inner);
+        let ty = self.check_expr(&mut assignment.expr.inner).as_rvalue();
 
-        Self::expect(ty, declared, &assignment.expr.span, &format!("the value assigned to `{}`", assignee.name.inner));
+        Self::expect(ty, assignee, &assignment.expr.span, &format!("idk you figure it out"));
 
-        assignment.ty = Some(declared);
-        declared
+        assignment.ty = Some(ty);
+        ty
     }
 
     // mirrors compile_loop: the initializer runs outside the loop block; the condition, body and increment inside it
@@ -325,7 +362,7 @@ impl TypeChecker {
             }
         }
 
-        let ty = if compares { ResolvedTypeEnum::Boolean.into() } else { left };
+        let ty = if compares { ResolvedTypeEnum::Boolean.into() } else { left.as_rvalue() };
         binary.ty = Some(ty);
         ty
     }
@@ -344,6 +381,7 @@ impl TypeChecker {
             if deref_ty.ptr_levels > 0 {
                 println!("Deref! {:?}", deref_ty);
                 deref_ty.ptr_levels -= 1;
+                deref_ty.is_lvalue = true;
                 println!("Deref after! {:?}", deref_ty);
 
             } else {
@@ -352,21 +390,31 @@ impl TypeChecker {
 
             unary.ty = Some(deref_ty);
             deref_ty
+        } else if *operator == UnaryOperator::AddressOf {
+            if !operand.is_lvalue {
+                panic!("{}: can't take the address of a non-lvalue", at(&unary.expr.span));
+            }
+
+            let mut ptr_ty = operand.as_rvalue();
+            ptr_ty.ptr_levels += 1;
+            unary.ty = Some(ptr_ty);
+            ptr_ty
         } else {
             let allowed: &[ResolvedType] = match operator {
                 UnaryOperator::Negative => &[int_ty, char_ty, double_ty],
                 // logical only: on an integer, MIR's Not would be bitwise
                 UnaryOperator::Not => &[bool_ty],
                 UnaryOperator::BitwiseNot => &[int_ty, char_ty],
-                UnaryOperator::Deref => unreachable!()
+                UnaryOperator::Deref | UnaryOperator::AddressOf => unreachable!()
             };
 
             if !allowed.contains(&operand) {
                 panic!("{}: {operator:?} does not take {operand:?}", at(&unary.expr.span));
             }
 
-            unary.ty = Some(operand);
-            operand
+            let ty = operand.as_rvalue();
+            unary.ty = Some(ty);
+            ty
         }   
     }
 
@@ -376,7 +424,7 @@ impl TypeChecker {
             Literal::Double(_) => Double.into(),
             Literal::Bool(_) => Boolean.into(),
             Literal::Char(_) => Char.into(),
-            Literal::String(_) => ResolvedType { base_ty: Char, ptr_levels: 1 }
+            Literal::String(_) => ResolvedType { base_ty: Char, ptr_levels: 1, is_lvalue: false }
         };
         literal.ty = Some(ty);
         ty

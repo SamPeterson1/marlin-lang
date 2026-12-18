@@ -1,23 +1,41 @@
 use std::collections::HashMap;
-use std::hash::Hash;
 
-use chrono::format::Parsed;
-use chumsky::span::{SimpleSpan, SimpleSpanned, Spanned};
-use inkwell::IntPredicate;
-use inkwell::basic_block::BasicBlock;
-use inkwell::builder::Builder;
-use inkwell::context::Context;
-use inkwell::module::Module;
-use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
-use logos::Span;
-
-use crate::ast::{AllocExpr, AssignmentExpr, BinaryExpr, BinaryOperator, CallExpr, Expr, FnItem, IfExpr, Literal, LiteralExpr, MathExpr, ParsedType, ParsedTypeEnum, PrimaryExpr, PrintExpr, Program, ProgramItem, ResultStatement, Statement, UnaryExpr, UnaryOperator};
-use crate::compiler::mir::{self, CallInstruction, Instruction, LiteralValue, LoadInstruction, MirBlock, MirBlockId, MirContext, MirFunction, MirFunctionId, MirType, MirValueId};
-use crate::compiler::type_checker::{ResolvedType, ResolvedTypeEnum};
-use crate::{
-    ast::{BlockExpr, DeclarationExpr, LoopExpr, VarExpr, VarId},
-    lexer::Position,
-};
+use crate::ast::AllocExpr;
+use crate::ast::AssignmentExpr;
+use crate::ast::BinaryExpr;
+use crate::ast::BinaryOperator;
+use crate::ast::BlockExpr;
+use crate::ast::CallExpr;
+use crate::ast::DeclarationExpr;
+use crate::ast::Expr;
+use crate::ast::FnItem;
+use crate::ast::IfExpr;
+use crate::ast::Literal;
+use crate::ast::LiteralExpr;
+use crate::ast::LoopExpr;
+use crate::ast::MathExpr;
+use crate::ast::PrimaryExpr;
+use crate::ast::PrintExpr;
+use crate::ast::Program;
+use crate::ast::ProgramItem;
+use crate::ast::ResultStatement;
+use crate::ast::Statement;
+use crate::ast::UnaryExpr;
+use crate::ast::UnaryOperator;
+use crate::ast::VarExpr;
+use crate::ast::VarId;
+use crate::compiler::mir;
+use crate::compiler::mir::CallInstruction;
+use crate::compiler::mir::Instruction;
+use crate::compiler::mir::LiteralValue;
+use crate::compiler::mir::MirBlockId;
+use crate::compiler::mir::MirContext;
+use crate::compiler::mir::MirFunction;
+use crate::compiler::mir::MirFunctionId;
+use crate::compiler::mir::MirType;
+use crate::compiler::mir::MirValueId;
+use crate::compiler::type_checker::ResolvedType;
+use crate::compiler::type_checker::ResolvedTypeEnum;
 
 pub struct Compiler {
     mir_context: MirContext,
@@ -26,6 +44,7 @@ pub struct Compiler {
     current_function: Option<String>,
     /// The blocks `result` can exit, innermost last.
     block_stack: Vec<MirBlockId>,
+    lvalue_mode: Vec<bool>,
 }
 
 impl Compiler {
@@ -38,6 +57,7 @@ impl Compiler {
             fn_names: HashMap::new(),
             current_function: None,
             block_stack: vec![body],
+            lvalue_mode: vec![false]
         }
     }
 
@@ -103,7 +123,7 @@ impl<'ast> Compiler {
         println!("Compile var: {:?}", node);
         let ptr = *self.vars.get(&id).expect("Variable not found");
 
-        if node.is_address_of {
+        if *self.lvalue_mode.last().unwrap() {
             ptr
         } else {
             let result_ty = Self::resolved_type_to_mir_type(node.ty.expect("resolved"));
@@ -134,12 +154,9 @@ impl<'ast> Compiler {
     }
 
     fn compile_assignment(&mut self, node: &'ast AssignmentExpr, block: MirBlockId) -> MirValueId {
-        let id = node.assignee.inner.id.expect("resolved");
-        let mut ptr = *self.vars.get(&id).expect("Variable not found");
-
-        if node.is_deref {
-            ptr = self.mir_context.build_load(block, ptr, MirType::Ptr, "lvalue");
-        }
+        self.lvalue_mode.push(true);
+        let ptr = self.compile_math(&node.assignee, block);
+        self.lvalue_mode.pop();
 
         let value = self.compile_expr(&node.expr.inner, block);
         self.mir_context.build_store(block, ptr, value);
@@ -264,13 +281,31 @@ impl<'ast> Compiler {
     }
 
     fn compile_unary(&mut self, node: &'ast UnaryExpr, block: MirBlockId) -> MirValueId {
-        let operand = self.compile_math(&node.expr.inner, block);
-
         match *node.operator {
-            UnaryOperator::BitwiseNot | UnaryOperator::Not => self.mir_context.build_unary(block, operand, mir::UnaryOperator::Not, "unary"),
-            UnaryOperator::Negative => self.mir_context.build_unary(block, operand, mir::UnaryOperator::Neg, "unary"),
+            UnaryOperator::BitwiseNot | UnaryOperator::Not => {
+                let operand = self.compile_math(&node.expr.inner, block);
+                self.mir_context.build_unary(block, operand, mir::UnaryOperator::Not, "unary")
+            }
+            UnaryOperator::Negative => {
+                let operand = self.compile_math(&node.expr.inner, block);
+                self.mir_context.build_unary(block, operand, mir::UnaryOperator::Neg, "unary")
+            }
+            UnaryOperator::AddressOf => {
+                self.lvalue_mode.push(true);
+                let ptr = self.compile_math(&node.expr.inner, block);
+                self.lvalue_mode.pop();
+                ptr
+            }
             UnaryOperator::Deref => {
-                self.mir_context.build_load(block, operand, Self::resolved_type_to_mir_type(node.ty.unwrap()), "ptr_load")
+                self.lvalue_mode.push(false);
+                let operand = self.compile_math(&node.expr.inner, block);
+                self.lvalue_mode.pop();
+
+                if *self.lvalue_mode.last().unwrap() {
+                    operand
+                } else {
+                    self.mir_context.build_load(block, operand, Self::resolved_type_to_mir_type(node.ty.unwrap()), "ptr_load")
+                }
             }
         }
     }

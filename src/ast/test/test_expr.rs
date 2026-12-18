@@ -1,10 +1,13 @@
-use crate::{
-    ast::{
-        expr::{BinaryOperator::*, UnaryOperator::*},
-        test_utils::{binary, ident, int, parens, parse_expr, unary, var},
-    },
-    lexer::Token,
-};
+use crate::ast::expr::BinaryOperator::*;
+use crate::ast::expr::UnaryOperator::*;
+use crate::ast::test_utils::binary;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::int;
+use crate::ast::test_utils::parens;
+use crate::ast::test_utils::parse_expr;
+use crate::ast::test_utils::unary;
+use crate::ast::test_utils::var;
+use crate::lexer::Token;
 
 #[test]
 fn test_primary() {

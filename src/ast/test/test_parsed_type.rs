@@ -1,6 +1,11 @@
 use chumsky::Parser;
 
-use crate::{ast::{ParsedType, ParsedTypeEnum, test_utils::{ident, input, parsed_type}}, lexer::Token};
+use crate::ast::ParsedType;
+use crate::ast::ParsedTypeEnum;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::input;
+use crate::ast::test_utils::parsed_type;
+use crate::lexer::Token;
 
 fn parse(token: Token) -> Option<ParsedType> {
     let (input, _) = input([token].into_iter());

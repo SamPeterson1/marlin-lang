@@ -1,8 +1,10 @@
-use chumsky::{Parser, error::Rich, extra, input::{Input, IterInput}, select, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::input::IterInput;
 use chumsky::prelude::*;
-use serde::Serialize;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::ParsedTypeEnum, compiler::type_checker::ResolvedType, lexer::{Position, PositionRange, Token}};
+use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {    

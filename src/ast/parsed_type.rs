@@ -1,7 +1,10 @@
-use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, primitive::just, select, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 use serde::Serialize;
 
-use crate::lexer::{Position, Token};
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ParsedTypeEnum {

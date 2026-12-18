@@ -1,8 +1,28 @@
-use std::ops::{RangeInclusive};
+use std::ops::RangeInclusive;
 
-use chumsky::{Parser, error::Rich, input::IterInput, span::{SimpleSpan, SimpleSpanned, Spanned}};
+use chumsky::Parser;
+use chumsky::error::Rich;
+use chumsky::input::IterInput;
+use chumsky::span::SimpleSpan;
+use chumsky::span::SimpleSpanned;
+use chumsky::span::Spanned;
 
-use crate::{ast::{ASTNode, BlockExpr, LiteralExpr, Literal, ParsedType, ParsedTypeEnum, PrimaryExpr, VarExpr, expr::{BinaryExpr, BinaryOperator, Expr, MathExpr, UnaryExpr, UnaryOperator}}, lexer::{Position, Token}};
+use crate::ast::ASTNode;
+use crate::ast::BlockExpr;
+use crate::ast::Literal;
+use crate::ast::LiteralExpr;
+use crate::ast::ParsedType;
+use crate::ast::ParsedTypeEnum;
+use crate::ast::PrimaryExpr;
+use crate::ast::VarExpr;
+use crate::ast::expr::BinaryExpr;
+use crate::ast::expr::BinaryOperator;
+use crate::ast::expr::Expr;
+use crate::ast::expr::MathExpr;
+use crate::ast::expr::UnaryExpr;
+use crate::ast::expr::UnaryOperator;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 pub type Errors = Vec<Rich<'static, Token, SimpleSpan<Position>>>;
 

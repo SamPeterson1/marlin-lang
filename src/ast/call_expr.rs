@@ -1,6 +1,11 @@
-use chumsky::{IterParser, Parser, error::Rich, extra, input::IterInput, primitive::just, select, span::{SimpleSpan, SimpleSpanned}};
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::{Expr, ParsedTypeEnum}, compiler::type_checker::ResolvedType, lexer::{Position, Token}};
+use crate::ast::Expr;
+use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallExpr {

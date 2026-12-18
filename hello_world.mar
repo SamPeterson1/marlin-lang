@@ -1,7 +1,7 @@
 fn print_str(str: char*) -> void {
     let int i = 0;
-    while (*(str + i) != '\0') {
-        putchar(*(str + i));
+    while (str[i] != '\0') {
+        putchar(str[i]);
         i = i + 1;
     };
 }
@@ -12,18 +12,13 @@ fn add(a: int, b: int) -> int {
 
 fn main() -> int {
     let char *test = alloc char[6];
-    let char *test_assign = test;
-    *test_assign = 'T';
-    test_assign = test_assign + 1;
-    *test_assign = 'e';
-    test_assign = test_assign + 1;
-    *test_assign = 's';
-    test_assign = test_assign + 1;
-    *test_assign = 't';
-    test_assign = test_assign + 1;
-    *test_assign = '\n';
-    test_assign = test_assign + 1;
-    *test_assign = '\0';
+    test[0] = 'T';
+    test[1] = 'e';
+    test[2] = 's';
+    test[3] = 't';
+    test[4] = '\n';
+    test[5] = '\0';
+
 
     print_str(test);
 

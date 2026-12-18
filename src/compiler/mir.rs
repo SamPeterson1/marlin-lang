@@ -1,7 +1,6 @@
-use std::{borrow::Borrow, collections::HashMap, hash::Hash};
-
-use crate::compiler::mir::LiteralValue::{F64, I1};
-
+use std::borrow::Borrow;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MirType {

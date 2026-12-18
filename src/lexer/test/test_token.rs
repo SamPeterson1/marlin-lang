@@ -2,7 +2,8 @@ use std::assert_eq;
 
 use logos::Logos;
 
-use super::{Token, TokenError};
+use super::Token;
+use super::TokenError;
 
 #[test]
 fn test_lexer() {

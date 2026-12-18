@@ -1,6 +1,10 @@
 use chumsky::Parser;
 
-use crate::{ast::{VarExpr, test_utils::{ident, input, var_expr}}, lexer::Token};
+use crate::ast::VarExpr;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::input;
+use crate::ast::test_utils::var_expr;
+use crate::lexer::Token;
 
 fn parse(tokens: Vec<Token>) -> Option<VarExpr> {
     let (input, _) = input(tokens.into_iter());

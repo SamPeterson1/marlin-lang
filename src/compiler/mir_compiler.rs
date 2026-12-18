@@ -1,16 +1,27 @@
 use std::collections::HashMap;
 
+use inkwell::AddressSpace;
+use inkwell::FloatPredicate;
+use inkwell::IntPredicate;
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::Module;
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
-use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue, ValueKind};
-use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
+use inkwell::types::BasicType;
+use inkwell::types::BasicTypeEnum;
+use inkwell::values::BasicValueEnum;
+use inkwell::values::FunctionValue;
+use inkwell::values::PointerValue;
+use inkwell::values::ValueKind;
 
-use crate::compiler::mir::{
-    BinaryOperator, Instruction, LiteralValue, MirBlockId, MirContext, MirFunction, MirFunctionId, MirType, MirValueId, UnaryOperator,
-};
+use crate::compiler::mir::BinaryOperator;
+use crate::compiler::mir::Instruction;
+use crate::compiler::mir::LiteralValue;
+use crate::compiler::mir::MirBlockId;
+use crate::compiler::mir::MirContext;
+use crate::compiler::mir::MirType;
+use crate::compiler::mir::MirValueId;
+use crate::compiler::mir::UnaryOperator;
 
 /// Where Jump and Exit go for a MIR block that is currently being emitted.
 #[derive(Clone, Copy)]

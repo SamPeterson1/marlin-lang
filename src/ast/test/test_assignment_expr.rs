@@ -1,11 +1,18 @@
-use crate::{
-    ast::{
-        ASTNode, AssignmentExpr, Expr,
-        expr::BinaryOperator::Plus,
-        test_utils::{node, binary, boxed, expr_node, ident, int, parse_node, sp, var, var_expr},
-    },
-    lexer::Token,
-};
+use crate::ast::ASTNode;
+use crate::ast::AssignmentExpr;
+use crate::ast::Expr;
+use crate::ast::expr::BinaryOperator::Plus;
+use crate::ast::test_utils::binary;
+use crate::ast::test_utils::boxed;
+use crate::ast::test_utils::expr_node;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::int;
+use crate::ast::test_utils::node;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::sp;
+use crate::ast::test_utils::var;
+use crate::ast::test_utils::var_expr;
+use crate::lexer::Token;
 
 #[test]
 fn test_assignment() {

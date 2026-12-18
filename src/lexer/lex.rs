@@ -1,7 +1,9 @@
 use chumsky::span::SimpleSpan;
 use logos::Logos;
 
-use crate::lexer::{source_map::SourceMap, token::{Position, Token}};
+use crate::lexer::source_map::SourceMap;
+use crate::lexer::token::Position;
+use crate::lexer::token::Token;
 
 pub fn lex(source: &str) -> Vec<(Token, SimpleSpan<Position>)> {
     let source_map = SourceMap::new(source);

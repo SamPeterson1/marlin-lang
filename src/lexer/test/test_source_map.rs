@@ -1,6 +1,7 @@
 use std::assert_eq;
 
-use crate::lexer::{source_map::SourceMap, token::Position};
+use crate::lexer::source_map::SourceMap;
+use crate::lexer::token::Position;
 
 #[test]
 fn test_empty_source() {

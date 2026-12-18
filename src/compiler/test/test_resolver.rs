@@ -1,10 +1,15 @@
 use logos::Logos;
 
-use crate::{
-    ast::{ASTNode, DeclarationExpr, Expr, MathExpr, PrimaryExpr, VarId, test_utils::{parse_node, sp}},
-    compiler::resolver::Resolver,
-    lexer::Token,
-};
+use crate::ast::ASTNode;
+use crate::ast::DeclarationExpr;
+use crate::ast::Expr;
+use crate::ast::MathExpr;
+use crate::ast::PrimaryExpr;
+use crate::ast::VarId;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::sp;
+use crate::compiler::resolver::Resolver;
+use crate::lexer::Token;
 
 /// Lexes, parses and resolves `source`, returning every declaration and var as `(name, id)` in source order.
 fn resolve(source: &str) -> Vec<(String, u32)> {

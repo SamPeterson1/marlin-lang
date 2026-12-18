@@ -1,6 +1,10 @@
 use chumsky::Parser;
 
-use crate::{ast::{Literal, LiteralExpr, test_utils::{input, literal}}, lexer::Token};
+use crate::ast::Literal;
+use crate::ast::LiteralExpr;
+use crate::ast::test_utils::input;
+use crate::ast::test_utils::literal;
+use crate::lexer::Token;
 
 fn parse(token: Token) -> Option<LiteralExpr> {
     let (input, _) = input([token].into_iter());

@@ -3,7 +3,8 @@ use std::assert_eq;
 use chumsky::span::SimpleSpan;
 
 use crate::lexer::lex;
-use crate::lexer::token::{Position, Token};
+use crate::lexer::token::Position;
+use crate::lexer::token::Token;
 
 #[test]
 fn test_lex() {

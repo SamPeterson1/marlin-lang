@@ -1,11 +1,13 @@
-use crate::{
-    ast::{
-        ASTNode, ResultStatement,
-        expr::BinaryOperator::Times,
-        test_utils::{node, binary, ident, int, parse_node, sp, var},
-    },
-    lexer::Token,
-};
+use crate::ast::ASTNode;
+use crate::ast::ResultStatement;
+use crate::ast::expr::BinaryOperator::Times;
+use crate::ast::test_utils::binary;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::int;
+use crate::ast::test_utils::node;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::var;
+use crate::lexer::Token;
 
 #[test]
 fn test_result() {

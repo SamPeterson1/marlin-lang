@@ -1,10 +1,19 @@
-use chumsky::{IterParser, Parser, input::IterInput, span::SimpleSpan};
-use inkwell::context::Context;
-
-use crate::{compiler::{compiler::Compiler, mir_compiler::MirCompiler, resolver::{self, Resolver}, type_checker::TypeChecker}, lexer::{self, Position}};
 use std::process::Command;
 
-pub fn run_files(files: String) {
+use chumsky::Parser;
+use chumsky::input::IterInput;
+use chumsky::span::SimpleSpan;
+use inkwell::context::Context;
+
+use crate::compiler::compiler::Compiler;
+use crate::compiler::mir_compiler::MirCompiler;
+use crate::compiler::resolver::Resolver;
+use crate::compiler::type_checker::TypeChecker;
+use crate::compiler::vx_compiler::VxCompiler;
+use crate::lexer;
+use crate::lexer::Position;
+
+pub fn run_files(files: String, vx: bool) {
     //read file to string
     let source = std::fs::read_to_string(files).expect("Unable to read file");
 
@@ -13,6 +22,12 @@ pub fn run_files(files: String) {
     Resolver::resolve(&mut program);
     TypeChecker::check(&mut program);
     let mir_context = Compiler::new().compile(&mut program);
+
+    if vx {
+        VxCompiler::compile(&mir_context);
+        return;
+    }
+
     let context = Context::create();
     MirCompiler::compile(&context, &mir_context);
 

@@ -1,12 +1,18 @@
-use chumsky::{Parser, error::Rich, extra, input::IterInput, primitive::just, span::{SimpleSpan, SimpleSpanned}};
-use serde::Serialize;
+use chumsky::input::IterInput;
+use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 
-use crate::{ast::{ParsedTypeEnum, VarExpr, expr::Expr}, compiler::type_checker::ResolvedType, lexer::{Position, Token}};
+use crate::ast::MathExpr;
+use crate::ast::Statement;
+use crate::ast::VarExpr;
+use crate::ast::expr::Expr;
+use crate::compiler::type_checker::ResolvedType;
+use crate::lexer::Position;
+use crate::lexer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssignmentExpr {
-    pub assignee: SimpleSpanned<Box<VarExpr>, Position>,
-    pub is_deref: bool,
+    pub assignee: SimpleSpanned<MathExpr, Position>,
     pub expr: SimpleSpanned<Box<Expr>, Position>,
     /// Filled in by the type checker.
     pub ty: Option<ResolvedType>,
@@ -15,6 +21,7 @@ pub struct AssignmentExpr {
 impl AssignmentExpr {
     pub fn parser<'src, I>(
         expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
+        statement: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Statement, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src
     ) -> impl Parser<
         'src,
         IterInput<I, SimpleSpan<Position>>,
@@ -24,16 +31,11 @@ impl AssignmentExpr {
     where
         I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
     {
-        // var = expr
-        // (lvalues are always vars for now; this becomes a dedicated lvalue parser later)
-        let assignee = VarExpr::parser()
-            .map(Box::new).spanned();
-
-        just(Token::Star).or_not().then(
+        let assignee = MathExpr::parser(expr.clone()).spanned();
         assignee
             .then_ignore(just(Token::Assignment))
-            .then(expr.map(Box::new).spanned()))
-            .map(|(star, (assignee, expr))| Self { assignee, is_deref: star.is_some(), expr, ty: None })
+            .then(expr.map(Box::new).spanned())
+            .map(|(assignee, expr)| Self { assignee, expr, ty: None })
             .labelled("assignment")
     }
 }

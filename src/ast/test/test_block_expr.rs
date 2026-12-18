@@ -1,10 +1,22 @@
-use crate::{
-    ast::{
-        ASTNode, AssignmentExpr, DeclarationExpr, Expr, ParsedTypeEnum, ResultStatement,
-        test_utils::{node, block_expr, boxed, expr_node, ident, int, parse_node, parsed_type, sp, statement, var, var_expr},
-    },
-    lexer::Token,
-};
+use crate::ast::ASTNode;
+use crate::ast::AssignmentExpr;
+use crate::ast::DeclarationExpr;
+use crate::ast::Expr;
+use crate::ast::ParsedTypeEnum;
+use crate::ast::ResultStatement;
+use crate::ast::test_utils::block_expr;
+use crate::ast::test_utils::boxed;
+use crate::ast::test_utils::expr_node;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::int;
+use crate::ast::test_utils::node;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::parsed_type;
+use crate::ast::test_utils::sp;
+use crate::ast::test_utils::statement;
+use crate::ast::test_utils::var;
+use crate::ast::test_utils::var_expr;
+use crate::lexer::Token;
 
 #[test]
 fn test_empty_block() {

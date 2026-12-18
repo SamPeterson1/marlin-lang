@@ -1,11 +1,17 @@
-use crate::{
-    ast::{
-        ASTNode, DeclarationExpr, ParsedTypeEnum,
-        expr::BinaryOperator::Plus,
-        test_utils::{node, binary, boxed, ident, int, parse_node, parsed_type, sp, var},
-    },
-    lexer::Token,
-};
+use crate::ast::ASTNode;
+use crate::ast::DeclarationExpr;
+use crate::ast::ParsedTypeEnum;
+use crate::ast::expr::BinaryOperator::Plus;
+use crate::ast::test_utils::binary;
+use crate::ast::test_utils::boxed;
+use crate::ast::test_utils::ident;
+use crate::ast::test_utils::int;
+use crate::ast::test_utils::node;
+use crate::ast::test_utils::parse_node;
+use crate::ast::test_utils::parsed_type;
+use crate::ast::test_utils::sp;
+use crate::ast::test_utils::var;
+use crate::lexer::Token;
 
 #[test]
 fn test_declaration_with_value() {
