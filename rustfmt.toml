@@ -1,0 +1,4 @@
+# break method chains longer than this onto one call per line (default 60)
+chain_width = 40
+# keep small struct literals on one line up to this width (default 18)
+struct_lit_width = 60

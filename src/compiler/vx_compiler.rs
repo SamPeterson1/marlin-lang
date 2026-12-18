@@ -1,4 +1,23 @@
-//! Translates MIR to VisionVX bytecode. Section numbers refer to the VisionVX Specification 1.0.
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// VisionVX backend: translates MIR to VisionVX bytecode.
+// Section numbers refer to the VisionVX Specification 1.0.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
 
 use std::collections::HashMap;
 
@@ -20,41 +39,9 @@ use crate::compiler::vx_asm::PAGE_SIZE;
 use crate::compiler::vx_asm::Reg;
 use crate::compiler::vx_asm::Symbol;
 
-// Register roles (Chapter 11). No value stays in a register between two MIR instructions.
-const ZERO: Reg = Reg::R(0);
-const RA: Reg = Reg::R(1);
-const SP: Reg = Reg::R(2);
-const FP: Reg = Reg::R(16);
-/// Temporaries holding an instruction's operands and result.
-const T0: Reg = Reg::R(4);
-const T1: Reg = Reg::R(5);
-/// Temporary for computing addresses, so it may be overwritten by any access to the frame.
-const ADDR: Reg = Reg::R(6);
-const FT0: Reg = Reg::F(0);
-const FT1: Reg = Reg::F(1);
-const FT2: Reg = Reg::F(2);
-const FT3: Reg = Reg::F(3);
-
-/// The first argument and return value are in r10 or f10. The specification doesn't say how integer and
-/// floating-point arguments mix, nor where a seventh goes: here each kind counts its own registers, and
-/// the rest are at the stack pointer, 8 bytes each.
-const FIRST_ARG: u8 = 10;
-const ARG_REGS: u8 = 6;
-
-// Syscalls (Chapter 7): number in r11, arguments from r12, status in r10
-const STATUS: Reg = Reg::R(10);
-const SYS_NUMBER: Reg = Reg::R(11);
-const SYS_ARG0: Reg = Reg::R(12);
-const SYS_ARG1: Reg = Reg::R(13);
-const SYS_EXIT: i16 = 0x01;
-const SYS_POLL: i16 = 0x03;
-const SYS_CONNECT: i16 = 0x31;
-const SYS_SEND: i16 = 0x33;
-const EVENT_CONNECTED: i16 = 0xE2;
-const EVENT_DATA: i16 = 0xE3;
-
-/// The name of the server that output goes to, as a 64-bit value.
-const CONSOLE: i64 = i64::from_le_bytes(*b"console\0");
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
 
 /// Where Jump and Exit go for a MIR block that is currently being emitted.
 #[derive(Clone, Copy)]
@@ -94,6 +81,50 @@ pub struct VxCompiler<'a> {
     outgoing_size: u32,
 }
 
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
+// Register roles (Chapter 11). No value stays in a register between two MIR instructions.
+const ZERO: Reg = Reg::R(0);
+const RA: Reg = Reg::R(1);
+const SP: Reg = Reg::R(2);
+const FP: Reg = Reg::R(16);
+/// Temporaries holding an instruction's operands and result.
+const T0: Reg = Reg::R(4);
+const T1: Reg = Reg::R(5);
+/// Temporary for computing addresses, so it may be overwritten by any access to the frame.
+const ADDR: Reg = Reg::R(6);
+const FT0: Reg = Reg::F(0);
+const FT1: Reg = Reg::F(1);
+const FT2: Reg = Reg::F(2);
+const FT3: Reg = Reg::F(3);
+
+/// The first argument and return value are in r10 or f10. The specification doesn't say how integer and
+/// floating-point arguments mix, nor where a seventh goes: here each kind counts its own registers, and
+/// the rest are at the stack pointer, 8 bytes each.
+const FIRST_ARG: u8 = 10;
+const ARG_REGS: u8 = 6;
+
+// Syscalls (Chapter 7): number in r11, arguments from r12, status in r10
+const STATUS: Reg = Reg::R(10);
+const SYS_NUMBER: Reg = Reg::R(11);
+const SYS_ARG0: Reg = Reg::R(12);
+const SYS_ARG1: Reg = Reg::R(13);
+const SYS_EXIT: i16 = 0x01;
+const SYS_POLL: i16 = 0x03;
+const SYS_CONNECT: i16 = 0x31;
+const SYS_SEND: i16 = 0x33;
+const EVENT_CONNECTED: i16 = 0xE2;
+const EVENT_DATA: i16 = 0xE3;
+
+/// The name of the server that output goes to, as a 64-bit value.
+const CONSOLE: i64 = i64::from_le_bytes(*b"console\0");
+
 impl<'a> VxCompiler<'a> {
     /// Translates `mir` to VisionVX bytecode. Writes the image to output.vx, and a listing of it to output.vx.s.
     pub fn compile(mir: &'a MirContext) {
@@ -121,7 +152,9 @@ impl<'a> VxCompiler<'a> {
 
         for (fn_name, _) in &fns {
             let label = compiler.asm.new_label(fn_name);
-            compiler.functions.insert(fn_name.to_string(), label);
+            compiler
+                .functions
+                .insert(fn_name.to_string(), label);
         }
         for (fn_name, fn_item) in &fns {
             compiler.emit_function(compiler.functions[*fn_name], fn_item);
@@ -135,8 +168,10 @@ impl<'a> VxCompiler<'a> {
         }
         let start = compiler.emit_start();
 
-        std::fs::write("build/output.vx", compiler.asm.image(start)).expect("Failed to write VisionVX image to file");
-        std::fs::write("build/output.vx.s", compiler.asm.listing(start)).expect("Failed to write VisionVX listing to file");
+        std::fs::write("build/output.vx", compiler.asm.image(start))
+            .expect("Failed to write VisionVX image to file");
+        std::fs::write("build/output.vx.s", compiler.asm.listing(start))
+            .expect("Failed to write VisionVX listing to file");
     }
 
     /// A parameter's value is the address of its storage, whatever the parameter's own type.
@@ -153,7 +188,9 @@ impl<'a> VxCompiler<'a> {
 
     fn emit_label(&mut self, label: Label) {
         // a jump to the next instruction does nothing
-        if let Some(Inst::Jal(ZERO, dest)) = self.asm.insts.last() && *dest == label {
+        if let Some(Inst::Jal(ZERO, dest)) = self.asm.insts.last()
+            && *dest == label
+        {
             self.asm.insts.pop();
         }
         self.emit(Inst::Label(label));
@@ -192,11 +229,19 @@ impl<'a> VxCompiler<'a> {
     }
 
     fn emit_slot_load(&mut self, reg: Reg, offset: i32) {
-        self.emit_frame_access(if let Reg::F(_) = reg { Op::Fld } else { Op::Ld }, reg, offset);
+        self.emit_frame_access(
+            if let Reg::F(_) = reg { Op::Fld } else { Op::Ld },
+            reg,
+            offset,
+        );
     }
 
     fn emit_slot_store(&mut self, reg: Reg, offset: i32) {
-        self.emit_frame_access(if let Reg::F(_) = reg { Op::Fsd } else { Op::Sd }, reg, offset);
+        self.emit_frame_access(
+            if let Reg::F(_) = reg { Op::Fsd } else { Op::Sd },
+            reg,
+            offset,
+        );
     }
 
     /// Reserves `size` bytes of the frame, aligned to 8, and returns their offset.
@@ -207,7 +252,11 @@ impl<'a> VxCompiler<'a> {
 
     /// Loads the value of `id` into `reg`, which must be of the right kind for its type.
     fn read(&mut self, id: MirValueId, reg: Reg) {
-        match *self.places.get(&id).unwrap_or_else(|| panic!("MIR value {:?} used before it is defined", id)) {
+        match *self
+            .places
+            .get(&id)
+            .unwrap_or_else(|| panic!("MIR value {:?} used before it is defined", id))
+        {
             Place::Slot(offset) => self.emit_slot_load(reg, offset),
             Place::Address(offset) => match i8::try_from(offset) {
                 Ok(offset) => self.emit(Inst::Immediate(Op::Addi, reg, FP, offset)),
@@ -221,7 +270,11 @@ impl<'a> VxCompiler<'a> {
 
     /// Loads the value of `id` into `int` or `float`, whichever its type needs, and returns that register.
     fn read_either(&mut self, id: MirValueId, int: Reg, float: Reg) -> Reg {
-        let reg = if self.ty(id) == MirType::F64 { float } else { int };
+        let reg = if self.ty(id) == MirType::F64 {
+            float
+        } else {
+            int
+        };
         self.read(id, reg);
         reg
     }
@@ -230,10 +283,13 @@ impl<'a> VxCompiler<'a> {
     fn define(&mut self, id: MirValueId, reg: Reg) {
         let offset = match self.places.get(&id) {
             Some(Place::Slot(offset)) => *offset,
-            Some(Place::Address(_)) => panic!("MIR value {:?} is an address, and can't be assigned", id),
+            Some(Place::Address(_)) => {
+                panic!("MIR value {:?} is an address, and can't be assigned", id)
+            }
             None => {
                 let offset = self.reserve(8);
-                self.places.insert(id, Place::Slot(offset));
+                self.places
+                    .insert(id, Place::Slot(offset));
                 offset
             }
         };
@@ -267,16 +323,23 @@ impl<'a> VxCompiler<'a> {
     /// Also returns the size of the stack arguments.
     fn argument_places(types: &[MirType]) -> (Vec<Result<Reg, u32>>, u32) {
         let (mut ints, mut floats, mut stack_size) = (0, 0, 0);
-        let places = types.iter().map(|ty| {
-            let (count, reg): (_, fn(u8) -> Reg) = if *ty == MirType::F64 { (&mut floats, Reg::F) } else { (&mut ints, Reg::R) };
-            if *count < ARG_REGS {
-                *count += 1;
-                Ok(reg(FIRST_ARG + *count - 1))
-            } else {
-                stack_size += 8;
-                Err(stack_size - 8)
-            }
-        }).collect();
+        let places = types
+            .iter()
+            .map(|ty| {
+                let (count, reg): (_, fn(u8) -> Reg) = if *ty == MirType::F64 {
+                    (&mut floats, Reg::F)
+                } else {
+                    (&mut ints, Reg::R)
+                };
+                if *count < ARG_REGS {
+                    *count += 1;
+                    Ok(reg(FIRST_ARG + *count - 1))
+                } else {
+                    stack_size += 8;
+                    Err(stack_size - 8)
+                }
+            })
+            .collect();
         (places, stack_size)
     }
 
@@ -297,15 +360,24 @@ impl<'a> VxCompiler<'a> {
         self.emit(Inst::Wide(Op::Lsi, T0, 0));
         self.emit(Inst::Register(Op::Add, SP, SP, T0));
 
-        let types: Vec<MirType> = fn_item.args.iter().map(|param| self.mir.value(*param).ty).collect();
-        for (param, place) in fn_item.args.iter().zip(Self::argument_places(&types).0) {
+        let types: Vec<MirType> = fn_item
+            .args
+            .iter()
+            .map(|param| self.mir.value(*param).ty)
+            .collect();
+        for (param, place) in fn_item
+            .args
+            .iter()
+            .zip(Self::argument_places(&types).0)
+        {
             let reg = place.unwrap_or_else(|offset| {
                 self.emit_slot_load(T0, 16 + offset as i32);
                 T0
             });
             let offset = self.reserve(8);
             self.emit_slot_store(reg, offset);
-            self.places.insert(*param, Place::Address(offset));
+            self.places
+                .insert(*param, Place::Address(offset));
         }
 
         for alloc in &fn_item.allocs {
@@ -315,7 +387,8 @@ impl<'a> VxCompiler<'a> {
                 MirType::Void => panic!("Void can't be allocated"),
             };
             let offset = self.reserve(element_size * alloc.array_len.max(1));
-            self.places.insert(alloc.result, Place::Address(offset));
+            self.places
+                .insert(alloc.result, Place::Address(offset));
         }
 
         let header = self.asm.new_label("body");
@@ -324,7 +397,11 @@ impl<'a> VxCompiler<'a> {
         self.emit_label(exit);
 
         if fn_item.ty != MirType::Void {
-            self.read_either(fn_item.ret_val.unwrap(), Reg::R(FIRST_ARG), Reg::F(FIRST_ARG));
+            self.read_either(
+                fn_item.ret_val.unwrap(),
+                Reg::R(FIRST_ARG),
+                Reg::F(FIRST_ARG),
+            );
         }
         self.emit(Inst::OneSource(Op::Mv, SP, FP));
         self.emit(Inst::Memory(Op::Ld, FP, SP, 0));
@@ -347,7 +424,8 @@ impl<'a> VxCompiler<'a> {
             return None;
         }
         let offset = self.reserve(8);
-        self.places.insert(result, Place::Slot(offset));
+        self.places
+            .insert(result, Place::Slot(offset));
         Some(result)
     }
 
@@ -393,7 +471,9 @@ impl<'a> VxCompiler<'a> {
                     LiteralValue::F64(value) => value.to_bits() as i64,
                     LiteralValue::I1(value) => value as i64,
                     LiteralValue::String(ref value) => {
-                        let symbol = self.asm.add_rodata([value.as_bytes(), b"\0"].concat());
+                        let symbol = self
+                            .asm
+                            .add_rodata([value.as_bytes(), b"\0"].concat());
                         self.emit(Inst::La(T0, symbol));
                         return self.define(constant.result, T0);
                     }
@@ -413,15 +493,21 @@ impl<'a> VxCompiler<'a> {
                 let ty = self.ty(unary.operand);
                 let operand = self.read_either(unary.operand, T0, FT0);
                 match (unary.operator, ty) {
-                    (UnaryOperator::Neg, MirType::F64) => self.emit(Inst::OneSource(Op::Fneg, operand, operand)),
+                    (UnaryOperator::Neg, MirType::F64) => {
+                        self.emit(Inst::OneSource(Op::Fneg, operand, operand))
+                    }
                     (UnaryOperator::Neg, _) => {
                         self.emit(Inst::OneSource(Op::Neg, operand, operand));
                         self.emit_wrap(ty, operand);
                     }
                     // logical on I1, bitwise on the rest
-                    (UnaryOperator::Not, MirType::I1) => self.emit(Inst::Immediate(Op::Xori, operand, operand, 1)),
+                    (UnaryOperator::Not, MirType::I1) => {
+                        self.emit(Inst::Immediate(Op::Xori, operand, operand, 1))
+                    }
                     (UnaryOperator::Not, MirType::F64) => panic!("Not is not defined on F64"),
-                    (UnaryOperator::Not, _) => self.emit(Inst::OneSource(Op::Not, operand, operand)),
+                    (UnaryOperator::Not, _) => {
+                        self.emit(Inst::OneSource(Op::Not, operand, operand))
+                    }
                 }
                 self.define(unary.result, operand);
             }
@@ -441,16 +527,12 @@ impl<'a> VxCompiler<'a> {
                 self.emit(Inst::Memory(store_op, value, T0, 0));
             }
 
-            Instruction::Putc(putc) => {
-                self.uses_putchar = true;
-                self.read(putc.value, Reg::R(FIRST_ARG));
-                self.emit(Inst::Jal(RA, self.putchar));
-            }
-
             Instruction::Block(block) => {
                 let name = &self.mir.block(block.block).name;
                 let header = self.asm.new_label(name);
-                let exit = self.asm.new_label(&format!("{name}_exit"));
+                let exit = self
+                    .asm
+                    .new_label(&format!("{name}_exit"));
                 let result = self.result_slot(block.result);
 
                 self.emit_block(block.block, Target { header, exit, result });
@@ -466,7 +548,9 @@ impl<'a> VxCompiler<'a> {
                     // reached only once every earlier arm's condition has failed
                     self.emit_instructions(arm.condition_block);
 
-                    let body = self.asm.new_label(&self.mir.block(arm.body).name);
+                    let body = self
+                        .asm
+                        .new_label(&self.mir.block(arm.body).name);
                     let next = self.asm.new_label("choice_next");
                     // skips a jump, for its range: see emit_branch
                     self.read(arm.condition, T0);
@@ -479,19 +563,28 @@ impl<'a> VxCompiler<'a> {
 
                 // no arm's condition held
                 if let Some(otherwise) = choice.otherwise {
-                    let header = self.asm.new_label(&self.mir.block(otherwise).name);
+                    let header = self
+                        .asm
+                        .new_label(&self.mir.block(otherwise).name);
                     self.emit_block(otherwise, Target { header, exit: merge, result });
                 }
                 self.emit_label(merge);
             }
 
             Instruction::Jump(jump) => {
-                let header = self.targets.get(&jump.dest).expect("Jump target must enclose the jump").header;
+                let header = self
+                    .targets
+                    .get(&jump.dest)
+                    .expect("Jump target must enclose the jump")
+                    .header;
                 self.emit_branch(jump.condition, header);
             }
 
             Instruction::Exit(exit) => {
-                let target = *self.targets.get(&exit.dest).expect("Exit target must enclose the exit");
+                let target = *self
+                    .targets
+                    .get(&exit.dest)
+                    .expect("Exit target must enclose the exit");
 
                 // storing before a conditional exit is harmless: if the exit isn't taken, the result is only
                 // read after a later exit overwrites it, or after falling off the end (undefined anyway)
@@ -505,10 +598,17 @@ impl<'a> VxCompiler<'a> {
     }
 
     fn emit_call(&mut self, call: &CallInstruction) {
-        let label = *self.functions.get(&call.fn_name).unwrap_or_else(|| panic!("call to undefined function {}", call.fn_name));
+        let label = *self
+            .functions
+            .get(&call.fn_name)
+            .unwrap_or_else(|| panic!("call to undefined function {}", call.fn_name));
         self.uses_putchar |= label == self.putchar;
 
-        let types: Vec<MirType> = call.arguments.iter().map(|arg| self.ty(*arg)).collect();
+        let types: Vec<MirType> = call
+            .arguments
+            .iter()
+            .map(|arg| self.ty(*arg))
+            .collect();
         let (places, stack_size) = Self::argument_places(&types);
         self.outgoing_size = self.outgoing_size.max(stack_size);
 
@@ -535,7 +635,12 @@ impl<'a> VxCompiler<'a> {
     }
 
     /// Returns the register the result is in.
-    fn emit_binary(&mut self, operator: BinaryOperator, left: MirValueId, right: MirValueId) -> Reg {
+    fn emit_binary(
+        &mut self,
+        operator: BinaryOperator,
+        left: MirValueId,
+        right: MirValueId,
+    ) -> Reg {
         let ty = self.ty(left);
 
         if ty == MirType::F64 {
@@ -547,7 +652,9 @@ impl<'a> VxCompiler<'a> {
                 BinaryOperator::Mul => (Op::Fmul, FT0, FT0, FT1),
                 BinaryOperator::Div => (Op::Fdiv, FT0, FT0, FT1),
                 BinaryOperator::Rem => {
-                    let fmod = *self.fmod.get_or_insert_with(|| self.asm.new_label("fmod"));
+                    let fmod = *self
+                        .fmod
+                        .get_or_insert_with(|| self.asm.new_label("fmod"));
                     self.emit(Inst::Jal(RA, fmod));
                     return FT0;
                 }
@@ -562,7 +669,11 @@ impl<'a> VxCompiler<'a> {
                 BinaryOperator::Le => (Op::Fle, T0, FT0, FT1),
                 BinaryOperator::Gt => (Op::Flt, T0, FT1, FT0),
                 BinaryOperator::Ge => (Op::Fle, T0, FT1, FT0),
-                BinaryOperator::BitAnd | BinaryOperator::BitOr | BinaryOperator::BitXor | BinaryOperator::Shl | BinaryOperator::Shr => {
+                BinaryOperator::BitAnd
+                | BinaryOperator::BitOr
+                | BinaryOperator::BitXor
+                | BinaryOperator::Shl
+                | BinaryOperator::Shr => {
                     panic!("{operator:?} is not defined on F64")
                 }
             };
@@ -592,7 +703,9 @@ impl<'a> VxCompiler<'a> {
             // the operands are equal if their xor, an unsigned number, is less than 1
             BinaryOperator::Eq => self.emit(Inst::Immediate(Op::Sltiu, T0, T0, 1)),
             BinaryOperator::Ne => self.emit(Inst::Register(Op::Sltu, T0, ZERO, T0)),
-            BinaryOperator::Ge | BinaryOperator::Le => self.emit(Inst::Immediate(Op::Xori, T0, T0, 1)),
+            BinaryOperator::Ge | BinaryOperator::Le => {
+                self.emit(Inst::Immediate(Op::Xori, T0, T0, 1))
+            }
             BinaryOperator::Lt | BinaryOperator::Gt => {}
             _ => self.emit_wrap(ty, T0),
         }
@@ -693,7 +806,10 @@ impl<'a> VxCompiler<'a> {
     /// Where the thread starts: connects to the console if the program prints, then calls main and exits.
     /// main's result is dropped, because threads have no exit codes (Section 37.9).
     fn emit_start(&mut self) -> Label {
-        let main = *self.functions.get("main").expect("no main function");
+        let main = *self
+            .functions
+            .get("main")
+            .expect("no main function");
         let start = self.asm.new_label("start");
         self.emit_label(start);
 
@@ -711,3 +827,7 @@ impl<'a> VxCompiler<'a> {
         start
     }
 }
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

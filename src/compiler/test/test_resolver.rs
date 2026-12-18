@@ -1,7 +1,27 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Tests for the resolver.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use logos::Logos;
 
 use crate::ast::ASTNode;
-use crate::ast::DeclarationExpr;
+use crate::ast::DeclarationStatement;
 use crate::ast::Expr;
 use crate::ast::MathExpr;
 use crate::ast::PrimaryExpr;
@@ -11,20 +31,42 @@ use crate::ast::test_utils::sp;
 use crate::compiler::resolver::Resolver;
 use crate::lexer::Token;
 
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
 /// Lexes, parses and resolves `source`, returning every declaration and var as `(name, id)` in source order.
 fn resolve(source: &str) -> Vec<(String, u32)> {
-    let tokens = Token::lexer(source).map(|token| token.expect("lex error")).collect();
+    let tokens = Token::lexer(source)
+        .map(|token| token.expect("lex error"))
+        .collect();
     let root = parse_node(tokens).expect("parse error");
     let mut resolved = vec![sp(root, 0..=0)];
     Resolver::resolve(&mut resolved);
 
     let mut names = Vec::new();
-    resolved.iter().for_each(|node| collect_node(&node.inner, &mut names));
-    names.into_iter().map(|(name, VarId(id))| (name, id)).collect()
+    resolved
+        .iter()
+        .for_each(|node| collect_node(&node.inner, &mut names));
+    names
+        .into_iter()
+        .map(|(name, VarId(id))| (name, id))
+        .collect()
 }
 
 fn ids(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
-    expected.iter().map(|&(name, id)| (name.to_string(), id)).collect()
+    expected
+        .iter()
+        .map(|&(name, id)| (name.to_string(), id))
+        .collect()
 }
 
 fn collect_node(node: &ASTNode, out: &mut Vec<(String, VarId)>) {
@@ -32,15 +74,17 @@ fn collect_node(node: &ASTNode, out: &mut Vec<(String, VarId)>) {
         ASTNode::Declaration(declaration) => collect_declaration(&declaration.inner, out),
         ASTNode::Result(result) => collect_expr(&result.expr.inner, out),
         ASTNode::Expr(expr) => collect_expr(&expr.inner, out),
-        ASTNode::Print(print) => collect_expr(&print.expr.inner, out),
     }
 }
 
-fn collect_declaration(declaration: &DeclarationExpr, out: &mut Vec<(String, VarId)>) {
+fn collect_declaration(declaration: &DeclarationStatement, out: &mut Vec<(String, VarId)>) {
     if let Some(expr) = &declaration.expr {
         collect_expr(&expr.inner, out);
     }
-    out.push((declaration.identifier.inner.clone(), declaration.id.unwrap()));
+    out.push((
+        declaration.identifier.inner.clone(),
+        declaration.id.unwrap(),
+    ));
 }
 
 fn collect_expr(expr: &Expr, out: &mut Vec<(String, VarId)>) {
@@ -103,12 +147,18 @@ fn collect_math(math: &MathExpr, out: &mut Vec<(String, VarId)>) {
 
 #[test]
 fn test_var_resolves_to_declaration() {
-    assert_eq!(resolve("{ let int x = 1; x; };"), ids(&[("x", 0), ("x", 0)]));
+    assert_eq!(
+        resolve("{ let int x = 1; x; };"),
+        ids(&[("x", 0), ("x", 0)])
+    );
 }
 
 #[test]
 fn test_resolves_through_enclosing_scopes() {
-    assert_eq!(resolve("{ let int x = 1; { { x; }; }; };"), ids(&[("x", 0), ("x", 0)]));
+    assert_eq!(
+        resolve("{ let int x = 1; { { x; }; }; };"),
+        ids(&[("x", 0), ("x", 0)])
+    );
 }
 
 #[test]
@@ -198,3 +248,7 @@ fn test_declaration_is_not_visible_after_its_block() {
 fn test_for_initializer_is_not_visible_after_loop() {
     resolve("{ for (let int i = 0; ;) {}; i; };");
 }
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

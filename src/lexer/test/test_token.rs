@@ -1,9 +1,41 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Tests for the tokens.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use std::assert_eq;
 
 use logos::Logos;
 
 use super::Token;
 use super::TokenError;
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
 
 #[test]
 fn test_lexer() {
@@ -69,28 +101,97 @@ fn test_lexer() {
         (vec!["char"], vec![Ok(Token::Char)]),
         (vec!["struct"], vec![Ok(Token::Struct)]),
         (vec!["124"], vec![Ok(Token::IntLiteral(124))]),
-        (vec!["-", "7"], vec![Ok(Token::Minus), Ok(Token::IntLiteral(7))]),
+        (
+            vec!["-", "7"],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral(7))],
+        ),
         (vec!["0"], vec![Ok(Token::IntLiteral(0))]),
-        (vec!["-", "0"], vec![Ok(Token::Minus), Ok(Token::IntLiteral(0))]),
+        (
+            vec!["-", "0"],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral(0))],
+        ),
         (vec!["0124"], vec![Ok(Token::IntLiteral(124))]),
-        (vec!["-", "0124"], vec![Ok(Token::Minus), Ok(Token::IntLiteral(124))]),
-        (vec!["9223372036854775807"], vec![Ok(Token::IntLiteral(i64::MAX as u64))]),
-        (vec!["-", "9223372036854775808"], vec![Ok(Token::Minus), Ok(Token::IntLiteral(9223372036854775808))]),
-        (vec!["9223372036854775808"], vec![Ok(Token::IntLiteral(9223372036854775808))]),
-        (vec!["18446744073709551615"], vec![Ok(Token::IntLiteral(u64::MAX))]),
+        (
+            vec!["-", "0124"],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral(124))],
+        ),
+        (
+            vec!["9223372036854775807"],
+            vec![Ok(Token::IntLiteral(i64::MAX as u64))],
+        ),
+        (
+            vec!["-", "9223372036854775808"],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral(9223372036854775808))],
+        ),
+        (
+            vec!["9223372036854775808"],
+            vec![Ok(Token::IntLiteral(9223372036854775808))],
+        ),
+        (
+            vec!["18446744073709551615"],
+            vec![Ok(Token::IntLiteral(u64::MAX))],
+        ),
         (vec!["18446744073709551616"], vec![Err(TokenError::Unknown)]),
-        (vec!["x", "-", "1"], vec![Ok(Token::Identifier("x".to_string())), Ok(Token::Minus), Ok(Token::IntLiteral(1))]),
-        (vec!["-", "-", "0124"], vec![Ok(Token::Minus), Ok(Token::Minus), Ok(Token::IntLiteral(124))]),
-        (vec!["1000000000000000000000"], vec![Err(TokenError::Unknown)]),
-        (vec!["0.0"], vec![Ok(Token::DoubleLiteral(0.0.try_into().unwrap()))]),
-        (vec!["-", "0.0"], vec![Ok(Token::Minus), Ok(Token::DoubleLiteral(0.0.try_into().unwrap()))]),
-        (vec!["14.012"], vec![Ok(Token::DoubleLiteral(14.012.try_into().unwrap()))]),
-        (vec!["-", "9.21"], vec![Ok(Token::Minus), Ok(Token::DoubleLiteral(9.21.try_into().unwrap()))]),
-        (vec!["-", "-", "9.21"], vec![Ok(Token::Minus), Ok(Token::Minus), Ok(Token::DoubleLiteral(9.21.try_into().unwrap()))]),
+        (
+            vec!["x", "-", "1"],
+            vec![
+                Ok(Token::Identifier("x".to_string())),
+                Ok(Token::Minus),
+                Ok(Token::IntLiteral(1)),
+            ],
+        ),
+        (
+            vec!["-", "-", "0124"],
+            vec![
+                Ok(Token::Minus),
+                Ok(Token::Minus),
+                Ok(Token::IntLiteral(124)),
+            ],
+        ),
+        (
+            vec!["1000000000000000000000"],
+            vec![Err(TokenError::Unknown)],
+        ),
+        (
+            vec!["0.0"],
+            vec![Ok(Token::DoubleLiteral(0.0.try_into().unwrap()))],
+        ),
+        (
+            vec!["-", "0.0"],
+            vec![
+                Ok(Token::Minus),
+                Ok(Token::DoubleLiteral(0.0.try_into().unwrap())),
+            ],
+        ),
+        (
+            vec!["14.012"],
+            vec![Ok(Token::DoubleLiteral(14.012.try_into().unwrap()))],
+        ),
+        (
+            vec!["-", "9.21"],
+            vec![
+                Ok(Token::Minus),
+                Ok(Token::DoubleLiteral(9.21.try_into().unwrap())),
+            ],
+        ),
+        (
+            vec!["-", "-", "9.21"],
+            vec![
+                Ok(Token::Minus),
+                Ok(Token::Minus),
+                Ok(Token::DoubleLiteral(9.21.try_into().unwrap())),
+            ],
+        ),
         (vec!["true"], vec![Ok(Token::BoolLiteral(true))]),
-        (vec!["True"], vec![Ok(Token::Identifier("True".to_string()))]),
+        (
+            vec!["True"],
+            vec![Ok(Token::Identifier("True".to_string()))],
+        ),
         (vec!["false"], vec![Ok(Token::BoolLiteral(false))]),
-        (vec!["False"], vec![Ok(Token::Identifier("False".to_string()))]),
+        (
+            vec!["False"],
+            vec![Ok(Token::Identifier("False".to_string()))],
+        ),
         (vec!["'a'"], vec![Ok(Token::CharLiteral('a'))]),
         (vec!["'\\n'"], vec![Ok(Token::CharLiteral('\n'))]),
         (vec!["'\\t'"], vec![Ok(Token::CharLiteral('\t'))]),
@@ -98,17 +199,59 @@ fn test_lexer() {
         (vec!["'\\\"'"], vec![Ok(Token::CharLiteral('"'))]),
         (vec!["'\\\\'"], vec![Ok(Token::CharLiteral('\\'))]),
         (vec!["'\\o'"], vec![Err(TokenError::Unknown)]),
-        (vec![r#""""#], vec![Ok(Token::StringLiteral("".to_string()))]),
-        (vec![r#""\"hello\"""#], vec![Ok(Token::StringLiteral(r#""hello""#.to_string()))]),
-        (vec![r#""line1\nline2""#], vec![Ok(Token::StringLiteral("line1\nline2".to_string()))]),
-        (vec![r#""tabs\treturns\rslashes\\quotes\'doublequotes\"""#], vec![Ok(Token::StringLiteral("tabs\treturns\rslashes\\quotes\'doublequotes\"".to_string()))]),
-        (vec!["_my_var123"], vec![Ok(Token::Identifier("_my_var123".to_string()))]),
-        (vec!["true_dat"], vec![Ok(Token::Identifier("true_dat".to_string()))]),
-        (vec!["falsey"], vec![Ok(Token::Identifier("falsey".to_string()))]),
-        (vec!["voidptr"], vec![Ok(Token::Identifier("voidptr".to_string()))]),
-        (vec!["let_assignment"], vec![Ok(Token::Identifier("let_assignment".to_string()))]),
-        (vec!["0", "invalid_ident"], vec![Ok(Token::IntLiteral(0)), Ok(Token::Identifier("invalid_ident".to_string()))]),        
-        (vec!["iden", "`", "tifier"], vec![Ok(Token::Identifier("iden".to_string())), Err(TokenError::Unknown), Ok(Token::Identifier("tifier".to_string()))]),        
+        (
+            vec![r#""""#],
+            vec![Ok(Token::StringLiteral("".to_string()))],
+        ),
+        (
+            vec![r#""\"hello\"""#],
+            vec![Ok(Token::StringLiteral(r#""hello""#.to_string()))],
+        ),
+        (
+            vec![r#""line1\nline2""#],
+            vec![Ok(Token::StringLiteral("line1\nline2".to_string()))],
+        ),
+        (
+            vec![r#""tabs\treturns\rslashes\\quotes\'doublequotes\"""#],
+            vec![Ok(Token::StringLiteral(
+                "tabs\treturns\rslashes\\quotes\'doublequotes\"".to_string(),
+            ))],
+        ),
+        (
+            vec!["_my_var123"],
+            vec![Ok(Token::Identifier("_my_var123".to_string()))],
+        ),
+        (
+            vec!["true_dat"],
+            vec![Ok(Token::Identifier("true_dat".to_string()))],
+        ),
+        (
+            vec!["falsey"],
+            vec![Ok(Token::Identifier("falsey".to_string()))],
+        ),
+        (
+            vec!["voidptr"],
+            vec![Ok(Token::Identifier("voidptr".to_string()))],
+        ),
+        (
+            vec!["let_assignment"],
+            vec![Ok(Token::Identifier("let_assignment".to_string()))],
+        ),
+        (
+            vec!["0", "invalid_ident"],
+            vec![
+                Ok(Token::IntLiteral(0)),
+                Ok(Token::Identifier("invalid_ident".to_string())),
+            ],
+        ),
+        (
+            vec!["iden", "`", "tifier"],
+            vec![
+                Ok(Token::Identifier("iden".to_string())),
+                Err(TokenError::Unknown),
+                Ok(Token::Identifier("tifier".to_string())),
+            ],
+        ),
     ];
 
     let mut input = String::new();
@@ -124,11 +267,11 @@ fn test_lexer() {
 
     for (literals, expected_tokens) in token_cases {
         let combined_chunk = literals.join("");
-        
+
         for (literal_piece, expected_variant) in literals.iter().zip(expected_tokens) {
             let start = cursor;
             let end = start + literal_piece.len();
-            
+
             let actual = lexer.next().expect(&format!(
                 "Lexer ended early. Expected to find '{literal_piece}' inside chunk '{combined_chunk}' at {start}..{end}"
             ));
@@ -141,7 +284,7 @@ fn test_lexer() {
 
             cursor = end;
         }
-        
+
         cursor += 1;
     }
 }
@@ -158,3 +301,7 @@ fn test_whitespace() {
     assert_eq!(lexer.next(), Some((Ok(Token::Void), expected_span)));
     assert_eq!(lexer.next(), None);
 }
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

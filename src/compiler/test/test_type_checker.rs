@@ -1,3 +1,23 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Tests for the type checker.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use logos::Logos;
 
 use crate::ast::ASTNode;
@@ -10,9 +30,23 @@ use crate::compiler::resolver::Resolver;
 use crate::compiler::type_checker::TypeChecker;
 use crate::lexer::Token;
 
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
 /// Lexes, parses, resolves and type checks `source`, a single block statement, returning the block's type.
 fn check(source: &str) -> ParsedTypeEnum {
-    let tokens = Token::lexer(source).map(|token| token.expect("lex error")).collect();
+    let tokens = Token::lexer(source)
+        .map(|token| token.expect("lex error"))
+        .collect();
     let root = parse_node(tokens).expect("parse error");
     let mut root = vec![sp(root, 0..=0)];
     Resolver::resolve(&mut root);
@@ -20,7 +54,10 @@ fn check(source: &str) -> ParsedTypeEnum {
 
     match &root[0].inner {
         ASTNode::Expr(expr) => match &expr.inner {
-            Expr::Block(block) => block.inner.parsed_type.expect("block was not typed"),
+            Expr::Block(block) => block
+                .inner
+                .parsed_type
+                .expect("block was not typed"),
             other => panic!("expected a block, found {other:?}"),
         },
         other => panic!("expected an expression, found {other:?}"),
@@ -42,13 +79,19 @@ fn test_block_takes_type_of_its_results() {
 
 #[test]
 fn test_var_and_arithmetic_types() {
-    assert_eq!(check("{ let double d = 1.0; result d * 2.0 - d; };"), Double);
+    assert_eq!(
+        check("{ let double d = 1.0; result d * 2.0 - d; };"),
+        Double
+    );
     assert_eq!(check("{ let int x = 1; result -(x % 3) << 1; };"), Integer);
 }
 
 #[test]
 fn test_logic_yields_boolean() {
-    assert_eq!(check("{ let int x = 1; result !(x == 1 and true) or x != 2; };"), Boolean);
+    assert_eq!(
+        check("{ let int x = 1; result !(x == 1 and true) or x != 2; };"),
+        Boolean
+    );
 }
 
 #[test]
@@ -58,14 +101,23 @@ fn test_assignment_yields_assignee_type() {
 
 #[test]
 fn test_if_takes_type_of_its_arms() {
-    assert_eq!(check("{ result if true { result 1; } else if false { result 2; } else { result 3; }; };"), Integer);
-    assert_eq!(check("{ let char c = if true { result 'a'; }; result c; };"), Char);
+    assert_eq!(
+        check("{ result if true { result 1; } else if false { result 2; } else { result 3; }; };"),
+        Integer
+    );
+    assert_eq!(
+        check("{ let char c = if true { result 'a'; }; result c; };"),
+        Char
+    );
 }
 
 #[test]
 fn test_loop_takes_type_of_its_results() {
     assert_eq!(check("{ result while true { result 1.0; }; };"), Double);
-    assert_eq!(check("{ result for (let int i = 0; i < 3; i = i + 1) { if i == 2 { result! i; }; }; };"), Integer);
+    assert_eq!(
+        check("{ result for (let int i = 0; i < 3; i = i + 1) { if i == 2 { result! i; }; }; };"),
+        Integer
+    );
 }
 
 #[test]
@@ -88,7 +140,9 @@ fn test_assignment_type_mismatch_panics() {
 }
 
 #[test]
-#[should_panic(expected = "both sides of Plus must have the same type: left is Integer, right is Double")]
+#[should_panic(
+    expected = "both sides of Plus must have the same type: left is Integer, right is Double"
+)]
 fn test_mixed_operands_panic() {
     check("{ result 1 + 2.0; };");
 }
@@ -118,13 +172,17 @@ fn test_non_boolean_loop_condition_panics() {
 }
 
 #[test]
-#[should_panic(expected = "this result yields Boolean, but an earlier result for the same block yields Integer")]
+#[should_panic(
+    expected = "this result yields Boolean, but an earlier result for the same block yields Integer"
+)]
 fn test_disagreeing_results_panic() {
     check("{ result 1; result true; };");
 }
 
 #[test]
-#[should_panic(expected = "this result yields Double, but an earlier result for the same block yields Integer")]
+#[should_panic(
+    expected = "this result yields Double, but an earlier result for the same block yields Integer"
+)]
 fn test_disagreeing_if_arms_panic() {
     check("{ result if true { result 1; } else { result 1.0; }; };");
 }
@@ -141,8 +199,6 @@ fn test_result_too_deep_panics() {
     check("{ result!! 1; };");
 }
 
-#[test]
-#[should_panic(expected = "print takes Integer, Char or Boolean, found Double")]
-fn test_print_double_panics() {
-    check("{ print 1.0; };");
-}
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

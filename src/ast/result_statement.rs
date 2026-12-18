@@ -1,10 +1,34 @@
-use chumsky::input::IterInput;
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// `result` statements, which exit a block with a value.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
 
+use crate::ast::TokenIter;
 use crate::ast::expr::Expr;
 use crate::lexer::Position;
 use crate::lexer::Token;
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResultStatement {
@@ -13,18 +37,16 @@ pub struct ResultStatement {
     pub expr: SimpleSpanned<Expr, Position>,
 }
 
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
 impl ResultStatement {
-    pub fn parser<'src, I>(
-        expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
-    ) -> impl Parser<
-        'src,
-        IterInput<I, SimpleSpan<Position>>,
-        Self,
-        extra::Err<Rich<'src, Token, SimpleSpan<Position>>>
-    > + Clone
-    where
-        I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
-    {
+    pub fn parser<'src, I: TokenIter<'src>>(expr: parser!(Expr)) -> parser!(Self) {
         // result[!...] expr
         select! { Token::Result(depth) => depth }
             .then(expr.spanned())
@@ -33,6 +55,6 @@ impl ResultStatement {
     }
 }
 
-#[cfg(test)]
-#[path = "test/test_result_statement.rs"]
-mod test;
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

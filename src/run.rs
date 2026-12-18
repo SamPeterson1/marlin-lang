@@ -1,3 +1,23 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Runs the whole pipeline, from a source file to an executable.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use std::process::Command;
 
 use chumsky::Parser;
@@ -13,12 +33,33 @@ use crate::compiler::vx_compiler::VxCompiler;
 use crate::lexer;
 use crate::lexer::Position;
 
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
 pub fn run_files(files: String, vx: bool) {
     //read file to string
     let source = std::fs::read_to_string(files).expect("Unable to read file");
 
     let mut tokens = lexer::lex(&source);
-    let mut program = crate::ast::Program::parser().parse(IterInput::new(tokens.iter().cloned(),SimpleSpan { start: Position::new(0, 0), end: Position::new(0, 0), context: () })).unwrap();
+    let mut program = crate::ast::Program::parser()
+        .parse(IterInput::new(
+            tokens.iter().cloned(),
+            SimpleSpan {
+                start: Position::new(0, 0),
+                end: Position::new(0, 0),
+                context: (),
+            },
+        ))
+        .unwrap();
     Resolver::resolve(&mut program);
     TypeChecker::check(&mut program);
     let mir_context = Compiler::new().compile(&mut program);
@@ -32,7 +73,12 @@ pub fn run_files(files: String, vx: bool) {
     MirCompiler::compile(&context, &mir_context);
 
     Command::new("llc")
-        .args(&["-relocation-model=pic", "build/output.ll", "-o", "build/output.s"])
+        .args(&[
+            "-relocation-model=pic",
+            "build/output.ll",
+            "-o",
+            "build/output.s",
+        ])
         .status()
         .expect("Failed to convert LLVM IR to assembly");
     Command::new("gcc")
@@ -40,3 +86,7 @@ pub fn run_files(files: String, vx: bool) {
         .status()
         .expect("Failed to compile output file");
 }
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Formats the repo: rustfmt, then the file template (a header, and the same sections in every file),
+# with one import per line.
+#
+#   ./fmt           format every file, and remove unused imports
+#   ./fmt --check   list the files that need formatting, and fail if there are any
+#   ./fmt --stdin   format stdin to stdout (what the editor runs on save; keeps unused imports)
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# its own target dir, so that saving a file never waits for a build of the compiler
+exec cargo run --quiet \
+    --manifest-path "$root/tools/tidy/Cargo.toml" \
+    --target-dir "$root/target/tidy" \
+    -- "$@"

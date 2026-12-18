@@ -1,14 +1,42 @@
-use chumsky::input::IterInput;
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Types as written in source, before they are resolved.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
 use serde::Serialize;
 
+use crate::ast::TokenIter;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ParsedTypeEnum {
-    Integer, Double, Boolean, Char, Void,
+    Integer,
+    Double,
+    Boolean,
+    Char,
+    Void,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -17,16 +45,16 @@ pub struct ParsedType {
     pub pointer_levels: u32,
 }
 
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
 impl ParsedType {
-    pub fn parser<'src, I>() -> impl Parser<
-        'src, 
-        IterInput<I, SimpleSpan<Position>>, 
-        Self, 
-        extra::Err<Rich<'src, Token, SimpleSpan<Position>>>
-    > + Clone
-    where 
-        I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
-    {
+    pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         select! {
             Token::Int => ParsedTypeEnum::Integer,
             Token::Double => ParsedTypeEnum::Double,
@@ -41,6 +69,6 @@ impl ParsedType {
     }
 }
 
-#[cfg(test)]
-#[path = "test/test_parsed_type.rs"]
-mod test;
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

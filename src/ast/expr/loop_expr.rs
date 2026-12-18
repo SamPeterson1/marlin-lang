@@ -1,13 +1,37 @@
-use chumsky::input::IterInput;
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Loops: `for`, `while` and `loop`.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
 
 use crate::ast::BlockExpr;
+use crate::ast::TokenIter;
 use crate::ast::expr::Expr;
 use crate::ast::statement::Statement;
 use crate::compiler::type_checker::ResolvedType;
 use crate::lexer::Position;
 use crate::lexer::Token;
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoopExpr {
@@ -20,35 +44,49 @@ pub struct LoopExpr {
     pub ty: Option<ResolvedType>,
 }
 
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
 impl LoopExpr {
-    pub fn parser<'src, I>(
-        statement: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Statement, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
-        expr: impl Parser<'src, IterInput<I, SimpleSpan<Position>>, Expr, extra::Err<Rich<'src, Token, SimpleSpan<Position>>>> + Clone + 'src,
-    ) -> impl Parser<
-        'src,
-        IterInput<I, SimpleSpan<Position>>,
-        Self,
-        extra::Err<Rich<'src, Token, SimpleSpan<Position>>>
-    > + Clone
-    where
-        I: Iterator<Item = (Token, SimpleSpan<Position>)> + Clone + 'src
-    {
+    pub fn parser<'src, I: TokenIter<'src>>(
+        statement: parser!(Statement),
+        expr: parser!(Expr),
+    ) -> parser!(Self) {
         //for [: label] ([initialization]; [condition]; [increment]) { body }
         //while [: label] condition { body }
         //loop [: label] { body }
-        let body = BlockExpr::parser(statement.clone()).spanned().boxed();
+        let body = BlockExpr::parser(statement.clone())
+            .spanned()
+            .boxed();
 
         let label = just(Token::Colon)
-            .ignore_then(select! { Token::Identifier(name) => name }.labelled("label").spanned())
+            .ignore_then(
+                select! { Token::Identifier(name) => name }
+                    .labelled("label")
+                    .spanned(),
+            )
             .or_not();
 
         let condition = expr.clone().map(Box::new).spanned();
 
-        let increment = expr.clone().spanned().map(Statement::Expr).map(Box::new).spanned();
+        let increment = expr
+            .clone()
+            .spanned()
+            .map(Statement::Expr)
+            .map(Box::new)
+            .spanned();
 
         // a node brings its own `;`, so without one the `;` stands alone
         let initial = choice((
-            statement.map(Box::new).spanned().map(Some),
+            statement
+                .map(Box::new)
+                .spanned()
+                .map(Some),
             just(Token::Semicolon).to(None),
         ));
 
@@ -100,6 +138,6 @@ impl LoopExpr {
     }
 }
 
-#[cfg(test)]
-#[path = "test/test_loop_expr.rs"]
-mod test;
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

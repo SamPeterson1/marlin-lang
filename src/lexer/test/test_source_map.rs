@@ -1,7 +1,39 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Tests for the source map.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use std::assert_eq;
 
 use crate::lexer::source_map::SourceMap;
 use crate::lexer::token::Position;
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
 
 #[test]
 fn test_empty_source() {
@@ -18,7 +50,10 @@ fn test_one_line_source() {
 
     assert_eq!(map.position(0), Position::new(1, 1));
     assert_eq!(map.position(1), Position::new(1, 2));
-    assert_eq!(map.position(source.len() - 1), Position::new(1, source.len()));
+    assert_eq!(
+        map.position(source.len() - 1),
+        Position::new(1, source.len())
+    );
 }
 
 #[test]
@@ -35,11 +70,17 @@ fn test_multi_line_source() {
 
     assert_eq!(map.position(0), Position::new(1, 1));
     assert_eq!(map.position(line2_start), Position::new(2, 1));
-    assert_eq!(map.position(line2_start + line2.len() - 1), Position::new(2, line2.len()));
+    assert_eq!(
+        map.position(line2_start + line2.len() - 1),
+        Position::new(2, line2.len())
+    );
     assert_eq!(map.position(line2_start + 2), Position::new(2, 3));
 
     assert_eq!(map.position(line3_start), Position::new(3, 1));
-    assert_eq!(map.position(line3_start + line3.len() - 1), Position::new(3, line3.len()));
+    assert_eq!(
+        map.position(line3_start + line3.len() - 1),
+        Position::new(3, line3.len())
+    );
     assert_eq!(map.position(line3_start + 4), Position::new(3, 5));
 }
 
@@ -58,5 +99,12 @@ fn test_trailing_newline() {
 
     assert_eq!(map.position(0), Position::new(1, 1));
     assert_eq!(map.position(3), Position::new(1, 4));
-    assert_eq!(map.position(source.len() - 1), Position::new(1, source.len()));
+    assert_eq!(
+        map.position(source.len() - 1),
+        Position::new(1, source.len())
+    );
 }
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

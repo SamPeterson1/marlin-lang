@@ -1,12 +1,31 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Links each variable to its declaration.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
 use std::collections::HashMap;
 
 use crate::ast::BlockExpr;
 use crate::ast::CallExpr;
-use crate::ast::DeclarationExpr;
+use crate::ast::DeclarationStatement;
 use crate::ast::Expr;
 use crate::ast::FnItem;
 use crate::ast::LoopExpr;
-use crate::ast::MathExpr;
 use crate::ast::PrimaryExpr;
 use crate::ast::Program;
 use crate::ast::ProgramItem;
@@ -15,6 +34,10 @@ use crate::ast::VarExpr;
 use crate::ast::VarId;
 use crate::compiler::type_checker::ResolvedType;
 
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
 /// Gives every declaration a fresh `VarId`, and gives every var the id of the declaration it
 /// refers to: the one in the nearest enclosing scope with that name.
 pub struct Resolver {
@@ -22,6 +45,14 @@ pub struct Resolver {
     scopes: Vec<HashMap<String, (VarId, ResolvedType)>>,
     next_id: u32,
 }
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
 
 impl Resolver {
     pub fn resolve(program: &mut Program) {
@@ -36,7 +67,7 @@ impl Resolver {
         result
     }
 
-    fn resolve_program(&mut self, program: &mut Program) { 
+    fn resolve_program(&mut self, program: &mut Program) {
         for item in &mut program.items {
             match item {
                 ProgramItem::Fn(fn_item) => self.resolve_fn_item(fn_item),
@@ -51,8 +82,14 @@ impl Resolver {
                 let id = VarId(resolver.next_id);
                 resolver.next_id += 1;
                 arg.1 = Some(id);
-                let scope = resolver.scopes.last_mut().expect("pushed by scoped");
-                if scope.insert(arg.0.inner.clone(), (id, arg.2.into())).is_some() {
+                let scope = resolver
+                    .scopes
+                    .last_mut()
+                    .expect("pushed by scoped");
+                if scope
+                    .insert(arg.0.inner.clone(), (id, arg.2.into()))
+                    .is_some()
+                {
                     panic!("argument `{}` is declared twice", arg.0.inner);
                 }
             }
@@ -65,11 +102,10 @@ impl Resolver {
             Statement::Declaration(declaration) => self.resolve_declaration(&mut declaration.inner),
             Statement::Result(result) => self.resolve_expr(&mut result.expr.inner),
             Statement::Expr(expr) => self.resolve_expr(&mut expr.inner),
-            Statement::Print(print) => self.resolve_expr(&mut print.expr.inner),
         }
     }
 
-    fn resolve_declaration(&mut self, declaration: &mut DeclarationExpr) {
+    fn resolve_declaration(&mut self, declaration: &mut DeclarationStatement) {
         let id = VarId(self.next_id);
         self.next_id += 1;
 
@@ -80,8 +116,23 @@ impl Resolver {
         declaration.id = Some(id);
 
         let name = &declaration.identifier.inner;
-        let scope = self.scopes.last_mut().expect("the bottom scope is never popped");
-        if scope.insert(name.clone(), (id, declaration.declaration_type.inner.into())).is_some() {
+        let scope = self
+            .scopes
+            .last_mut()
+            .expect("the bottom scope is never popped");
+        if scope
+            .insert(
+                name.clone(),
+                (
+                    id,
+                    declaration
+                        .declaration_type
+                        .inner
+                        .into(),
+                ),
+            )
+            .is_some()
+        {
             panic!("`{name}` is already declared in this scope");
         }
     }
@@ -89,7 +140,8 @@ impl Resolver {
     fn resolve_var(&mut self, var: &mut VarExpr) {
         let name = &var.name.inner;
 
-        let (id, mut ty) = self.scopes
+        let (id, mut ty) = self
+            .scopes
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).cloned())
@@ -104,37 +156,31 @@ impl Resolver {
     fn resolve_expr(&mut self, expr: &mut Expr) {
         match expr {
             Expr::Assignment(assignment) => {
-                self.resolve_math(&mut assignment.inner.assignee.inner);
+                self.resolve_expr(&mut assignment.inner.assignee.inner);
                 self.resolve_expr(&mut assignment.inner.expr.inner);
             }
-            Expr::Loop(loop_expr) => self.resolve_loop(&mut loop_expr.inner),
-            Expr::If(if_expr) => {
-                for branch in &mut if_expr.inner.branches {
-                    self.resolve_expr(&mut branch.condition.inner);
-                    self.resolve_block(&mut branch.body.inner);
-                }
-                if let Some(otherwise) = &mut if_expr.inner.otherwise {
-                    self.resolve_block(&mut otherwise.inner);
-                }
+            Expr::Binary(binary) => {
+                self.resolve_expr(&mut binary.left.inner);
+                self.resolve_expr(&mut binary.right.inner);
             }
-            Expr::Block(block) => self.resolve_block(&mut block.inner),
-            Expr::Math(math) => self.resolve_math(&mut math.inner),
-        }
-    }
-
-    fn resolve_math(&mut self, math: &mut MathExpr) {
-        match math {
-            MathExpr::Binary(binary) => {
-                self.resolve_math(&mut binary.left.inner);
-                self.resolve_math(&mut binary.right.inner);
-            }
-            MathExpr::Unary(unary) => self.resolve_math(&mut unary.expr.inner),
-            MathExpr::Primary(primary) => match &mut primary.inner {
+            Expr::Unary(unary) => self.resolve_expr(&mut unary.expr.inner),
+            Expr::Primary(primary) => match &mut primary.inner {
                 PrimaryExpr::Literal(_) => {}
                 PrimaryExpr::Call(call) => self.resolve_call(&mut call.inner),
                 PrimaryExpr::Var(var) => self.resolve_var(&mut var.inner),
                 PrimaryExpr::Parens(expr) => self.resolve_expr(&mut expr.inner),
                 PrimaryExpr::Alloc(_) => {}
+                PrimaryExpr::Loop(loop_expr) => self.resolve_loop(&mut loop_expr.inner),
+                PrimaryExpr::If(if_expr) => {
+                    for branch in &mut if_expr.inner.branches {
+                        self.resolve_expr(&mut branch.condition.inner);
+                        self.resolve_block(&mut branch.body.inner);
+                    }
+                    if let Some(otherwise) = &mut if_expr.inner.otherwise {
+                        self.resolve_block(&mut otherwise.inner);
+                    }
+                }
+                PrimaryExpr::Block(block) => self.resolve_block(&mut block.inner),
             },
         }
     }
@@ -146,7 +192,12 @@ impl Resolver {
     }
 
     fn resolve_block(&mut self, block: &mut BlockExpr) {
-        self.scoped(|resolver| block.statements.iter_mut().for_each(|statement| resolver.resolve_statement(&mut statement.inner)));
+        self.scoped(|resolver| {
+            block
+                .statements
+                .iter_mut()
+                .for_each(|statement| resolver.resolve_statement(&mut statement.inner))
+        });
     }
 
     // a for-loop's initializer is visible in its condition, increment and body, but not after the loop
@@ -165,6 +216,10 @@ impl Resolver {
         });
     }
 }
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------
 
 #[cfg(test)]
 #[path = "test/test_resolver.rs"]
