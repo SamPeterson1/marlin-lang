@@ -277,9 +277,7 @@ impl TypeChecker {
             Expr::Binary(binary) => self.check_binary(&mut binary.inner),
             Expr::Unary(unary) => self.check_unary(&mut unary.inner),
             Expr::Primary(primary) => match &mut primary.inner {
-                PrimaryExpr::Literal(literal) => {
-                    Self::check_literal(&mut literal.inner, &literal.span)
-                }
+                PrimaryExpr::Literal(literal) => Self::check_literal(&mut literal.inner),
                 PrimaryExpr::Var(var) => {
                     println!("Resolved {:?} to {:?}", var.name.inner, var.inner.ty);
                     var.inner.ty.expect("resolved")
@@ -520,7 +518,7 @@ impl TypeChecker {
         }
     }
 
-    fn check_literal(literal: &mut LiteralExpr, span: &SimpleSpan<Position>) -> ResolvedType {
+    fn check_literal(literal: &mut LiteralExpr) -> ResolvedType {
         let ty = match literal.value.inner {
             Literal::Int(_) => Integer.into(),
             Literal::Double(_) => Double.into(),

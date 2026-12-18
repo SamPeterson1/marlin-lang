@@ -41,12 +41,9 @@ pub enum MirType {
 pub struct MirValueId(usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MirBlockId(usize);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MirFunctionId(usize);
 
 pub struct MirValue {
     pub ty: MirType,
-    name: String,
 }
 
 /// One `if` / `else if` arm. `condition_block` runs in place (it is not a block to exit) and
@@ -189,7 +186,6 @@ pub struct MirContext {
 }
 
 pub struct MirBlock {
-    pub name: String,
     pub instructions: Vec<Instruction>,
 }
 
@@ -206,18 +202,17 @@ impl MirContext {
         Self { blocks: vec![], values: vec![], fns: HashMap::new() }
     }
 
-    pub fn alloc_block(&mut self, name: impl Into<String>) -> MirBlockId {
+    pub fn alloc_block(&mut self) -> MirBlockId {
         let id = self.blocks.len();
         self.blocks
-            .push(MirBlock { name: name.into(), instructions: vec![] });
+            .push(MirBlock { instructions: vec![] });
 
         MirBlockId(id)
     }
 
-    pub fn alloc_value(&mut self, ty: MirType, name: impl Into<String>) -> MirValueId {
+    pub fn alloc_value(&mut self, ty: MirType) -> MirValueId {
         let id = self.values.len();
-        self.values
-            .push(MirValue { ty, name: name.into() });
+        self.values.push(MirValue { ty });
 
         MirValueId(id)
     }
@@ -236,14 +231,8 @@ impl MirContext {
 }
 
 impl MirContext {
-    pub fn build_load(
-        &mut self,
-        block: MirBlockId,
-        ptr: MirValueId,
-        ty: MirType,
-        name: impl Into<String>,
-    ) -> MirValueId {
-        let result = self.alloc_value(ty, name);
+    pub fn build_load(&mut self, block: MirBlockId, ptr: MirValueId, ty: MirType) -> MirValueId {
+        let result = self.alloc_value(ty);
         self.blocks[block.0]
             .instructions
             .push(Instruction::Load(LoadInstruction { ptr, result }));
@@ -262,7 +251,6 @@ impl MirContext {
         left: MirValueId,
         right: MirValueId,
         operator: BinaryOperator,
-        name: impl Into<String>,
     ) -> MirValueId {
         let result_ty = match operator {
             BinaryOperator::Eq
@@ -274,7 +262,7 @@ impl MirContext {
             _ => self.values[left.0].ty,
         };
 
-        let result = self.alloc_value(result_ty, name);
+        let result = self.alloc_value(result_ty);
         self.blocks[block.0]
             .instructions
             .push(Instruction::Binary(BinaryInstruction {
@@ -291,11 +279,10 @@ impl MirContext {
         block: MirBlockId,
         operand: MirValueId,
         operator: UnaryOperator,
-        name: impl Into<String>,
     ) -> MirValueId {
         let result_ty = self.values[operand.0].ty;
 
-        let result = self.alloc_value(result_ty, name);
+        let result = self.alloc_value(result_ty);
         self.blocks[block.0]
             .instructions
             .push(Instruction::Unary(UnaryInstruction {
@@ -306,13 +293,8 @@ impl MirContext {
         result
     }
 
-    pub fn build_alloc(
-        &mut self,
-        fn_name: impl Borrow<String>,
-        ty: MirType,
-        name: impl Into<String>,
-    ) -> MirValueId {
-        let result = self.alloc_value(MirType::Ptr, name);
+    pub fn build_alloc(&mut self, fn_name: impl Borrow<String>, ty: MirType) -> MirValueId {
+        let result = self.alloc_value(MirType::Ptr);
         self.fns
             .get_mut(fn_name.borrow())
             .unwrap()
@@ -326,9 +308,8 @@ impl MirContext {
         fn_name: impl Borrow<String>,
         ty: MirType,
         array_len: u32,
-        name: impl Into<String>,
     ) -> MirValueId {
-        let result = self.alloc_value(MirType::Ptr, name);
+        let result = self.alloc_value(MirType::Ptr);
         self.fns
             .get_mut(fn_name.borrow())
             .unwrap()
@@ -337,12 +318,7 @@ impl MirContext {
         result
     }
 
-    pub fn build_constant(
-        &mut self,
-        block: MirBlockId,
-        literal: LiteralValue,
-        name: impl Into<String>,
-    ) -> MirValueId {
+    pub fn build_constant(&mut self, block: MirBlockId, literal: LiteralValue) -> MirValueId {
         let result_ty = match literal {
             LiteralValue::I8(_) => MirType::I8,
             LiteralValue::I64(_) => MirType::I64,
@@ -350,7 +326,7 @@ impl MirContext {
             LiteralValue::I1(_) => MirType::I1,
             LiteralValue::String(_) => MirType::Ptr,
         };
-        let result = self.alloc_value(result_ty, name);
+        let result = self.alloc_value(result_ty);
         self.blocks[block.0]
             .instructions
             .push(Instruction::Constant(ConstantInstruction {
@@ -360,15 +336,9 @@ impl MirContext {
         result
     }
 
-    pub fn build_block(
-        &mut self,
-        block: MirBlockId,
-        ty: MirType,
-        name: impl Into<String>,
-    ) -> (MirBlockId, MirValueId) {
-        let name = name.into();
-        let new_block = self.alloc_block(name.clone());
-        let result = self.alloc_value(ty, name);
+    pub fn build_block(&mut self, block: MirBlockId, ty: MirType) -> (MirBlockId, MirValueId) {
+        let new_block = self.alloc_block();
+        let result = self.alloc_value(ty);
         self.blocks[block.0]
             .instructions
             .push(Instruction::Block(BlockInstruction {
@@ -410,34 +380,18 @@ impl MirContext {
             .push(Instruction::Jump(JumpInstruction { condition: None, dest }))
     }
 
-    pub fn build_conditional_jump(
-        &mut self,
-        block: MirBlockId,
-        condition: MirValueId,
-        dest: MirBlockId,
-    ) {
-        self.blocks[block.0]
-            .instructions
-            .push(Instruction::Jump(JumpInstruction {
-                condition: Some(condition),
-                dest,
-            }))
-    }
-
     /// A two-way Choice on a `condition` already computed in `block`.
     pub fn build_choice(
         &mut self,
         block: MirBlockId,
         condition: MirValueId,
         ty: MirType,
-        name: impl Into<String>,
     ) -> (MirBlockId, MirBlockId, MirValueId) {
-        let name = name.into();
-        let condition_block = self.alloc_block(format!("{name}_condition"));
-        let true_block = self.alloc_block(format!("{name}_true"));
-        let false_block = self.alloc_block(format!("{name}_false"));
+        let condition_block = self.alloc_block();
+        let true_block = self.alloc_block();
+        let false_block = self.alloc_block();
         let arms = vec![ChoiceArm { condition_block, condition, body: true_block }];
-        let result = self.build_choice_chain(block, arms, Some(false_block), ty, name);
+        let result = self.build_choice_chain(block, arms, Some(false_block), ty);
         (true_block, false_block, result)
     }
 
@@ -448,9 +402,8 @@ impl MirContext {
         arms: Vec<ChoiceArm>,
         otherwise: Option<MirBlockId>,
         ty: MirType,
-        name: impl Into<String>,
     ) -> MirValueId {
-        let result = self.alloc_value(ty, name);
+        let result = self.alloc_value(ty);
         self.blocks[block.0]
             .instructions
             .push(Instruction::Choice(ChoiceInstruction {

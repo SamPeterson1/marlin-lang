@@ -528,11 +528,8 @@ impl<'a> VxCompiler<'a> {
             }
 
             Instruction::Block(block) => {
-                let name = &self.mir.block(block.block).name;
-                let header = self.asm.new_label(name);
-                let exit = self
-                    .asm
-                    .new_label(&format!("{name}_exit"));
+                let header = self.asm.new_label("block");
+                let exit = self.asm.new_label("block_exit");
                 let result = self.result_slot(block.result);
 
                 self.emit_block(block.block, Target { header, exit, result });
@@ -548,9 +545,7 @@ impl<'a> VxCompiler<'a> {
                     // reached only once every earlier arm's condition has failed
                     self.emit_instructions(arm.condition_block);
 
-                    let body = self
-                        .asm
-                        .new_label(&self.mir.block(arm.body).name);
+                    let body = self.asm.new_label("choice_body");
                     let next = self.asm.new_label("choice_next");
                     // skips a jump, for its range: see emit_branch
                     self.read(arm.condition, T0);
@@ -563,9 +558,7 @@ impl<'a> VxCompiler<'a> {
 
                 // no arm's condition held
                 if let Some(otherwise) = choice.otherwise {
-                    let header = self
-                        .asm
-                        .new_label(&self.mir.block(otherwise).name);
+                    let header = self.asm.new_label("choice_otherwise");
                     self.emit_block(otherwise, Target { header, exit: merge, result });
                 }
                 self.emit_label(merge);

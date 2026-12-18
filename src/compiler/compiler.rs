@@ -49,7 +49,6 @@ use crate::compiler::mir::LiteralValue;
 use crate::compiler::mir::MirBlockId;
 use crate::compiler::mir::MirContext;
 use crate::compiler::mir::MirFunction;
-use crate::compiler::mir::MirFunctionId;
 use crate::compiler::mir::MirType;
 use crate::compiler::mir::MirValueId;
 use crate::compiler::type_checker::ResolvedType;
@@ -62,7 +61,6 @@ use crate::compiler::type_checker::ResolvedTypeEnum;
 pub struct Compiler {
     mir_context: MirContext,
     vars: HashMap<VarId, MirValueId>,
-    fn_names: HashMap<String, MirFunctionId>,
     current_function: Option<String>,
     /// The blocks `result` can exit, innermost last.
     block_stack: Vec<MirBlockId>,
@@ -80,11 +78,10 @@ pub struct Compiler {
 impl Compiler {
     pub fn new() -> Self {
         let mut context = MirContext::new();
-        let body = context.alloc_block("main_body");
+        let body = context.alloc_block();
         Self {
             mir_context: context,
             vars: HashMap::new(),
-            fn_names: HashMap::new(),
             current_function: None,
             block_stack: vec![body],
             lvalue_mode: vec![false],
@@ -128,18 +125,17 @@ impl<'ast> Compiler {
         let mut mir_fn = MirFunction {
             allocs: Vec::new(),
             args: Vec::new(),
-            body: self.mir_context.alloc_block("fn_body"),
+            body: self.mir_context.alloc_block(),
             ty: Self::resolved_type_to_mir_type(fn_item.ret_ty.into()),
             ret_val: None,
         };
 
         let body = mir_fn.body;
 
-        for (name, var_id, ty) in &mut fn_item.args {
-            let arg_value = self.mir_context.alloc_value(
-                Self::resolved_type_to_mir_type((*ty).into()),
-                name.inner.clone(),
-            );
+        for (_, var_id, ty) in &mut fn_item.args {
+            let arg_value = self
+                .mir_context
+                .alloc_value(Self::resolved_type_to_mir_type((*ty).into()));
             mir_fn.args.push(arg_value);
             self.vars
                 .insert(var_id.unwrap(), arg_value);
@@ -171,16 +167,16 @@ impl<'ast> Compiler {
         } else {
             let result_ty = Self::resolved_type_to_mir_type(node.ty.expect("resolved"));
             self.mir_context
-                .build_load(block, ptr, result_ty, "load")
+                .build_load(block, ptr, result_ty)
         }
     }
 
     fn compile_declaration(&mut self, node: &'ast DeclarationStatement, block: MirBlockId) {
         let id = node.id.expect("resolved");
         let var_ty = Self::resolved_type_to_mir_type(node.declaration_type.inner.into());
-        let ptr =
-            self.mir_context
-                .build_alloc(self.current_function.clone().unwrap(), var_ty, "decl");
+        let ptr = self
+            .mir_context
+            .build_alloc(self.current_function.clone().unwrap(), var_ty);
 
         if let Some(expr) = &node.expr {
             let value = self.compile_expr(&expr.inner, block);
@@ -262,22 +258,16 @@ impl<'ast> Compiler {
         let left = self.compile_expr(&node.left, block);
         let false_value = self
             .mir_context
-            .build_constant(block, LiteralValue::I1(false), "zero");
+            .build_constant(block, LiteralValue::I1(false));
         let short_circuit = match node.operator.inner {
-            BinaryOperator::And => self.mir_context.build_binary(
-                block,
-                left,
-                false_value,
-                mir::BinaryOperator::Eq,
-                "short_circuit",
-            ),
-            BinaryOperator::Or => self.mir_context.build_binary(
-                block,
-                left,
-                false_value,
-                mir::BinaryOperator::Ne,
-                "short_circuit",
-            ),
+            BinaryOperator::And => {
+                self.mir_context
+                    .build_binary(block, left, false_value, mir::BinaryOperator::Eq)
+            }
+            BinaryOperator::Or => {
+                self.mir_context
+                    .build_binary(block, left, false_value, mir::BinaryOperator::Ne)
+            }
             _ => false_value,
         };
 
@@ -293,7 +283,7 @@ impl<'ast> Compiler {
 
         let (true_block, false_block, result) =
             self.mir_context
-                .build_choice(block, short_circuit, result_ty, "merge");
+                .build_choice(block, short_circuit, result_ty);
 
         let mut right = self.compile_expr(&node.right, false_block);
 
@@ -330,25 +320,22 @@ impl<'ast> Compiler {
                 }
             };
 
-            let elem_sz_value = self.mir_context.build_constant(
-                false_block,
-                LiteralValue::I64(elem_sz_bytes),
-                "elem_sz_bytes",
-            );
+            let elem_sz_value = self
+                .mir_context
+                .build_constant(false_block, LiteralValue::I64(elem_sz_bytes));
             println!("Elem_sz_value {:?} old right {:?}", elem_sz_value, right);
             right = self.mir_context.build_binary(
                 false_block,
                 right,
                 elem_sz_value,
                 mir::BinaryOperator::Mul,
-                "offset",
             );
             println!("New right {:?}", right);
         }
 
-        let binary_value =
-            self.mir_context
-                .build_binary(false_block, left, right, operator, "binary");
+        let binary_value = self
+            .mir_context
+            .build_binary(false_block, left, right, operator);
         self.mir_context
             .build_exit(false_block, false_block, binary_value);
         self.mir_context
@@ -362,12 +349,12 @@ impl<'ast> Compiler {
             UnaryOperator::BitwiseNot | UnaryOperator::Not => {
                 let operand = self.compile_expr(&node.expr.inner, block);
                 self.mir_context
-                    .build_unary(block, operand, mir::UnaryOperator::Not, "unary")
+                    .build_unary(block, operand, mir::UnaryOperator::Not)
             }
             UnaryOperator::Negative => {
                 let operand = self.compile_expr(&node.expr.inner, block);
                 self.mir_context
-                    .build_unary(block, operand, mir::UnaryOperator::Neg, "unary")
+                    .build_unary(block, operand, mir::UnaryOperator::Neg)
             }
             UnaryOperator::AddressOf => {
                 self.lvalue_mode.push(true);
@@ -387,7 +374,6 @@ impl<'ast> Compiler {
                         block,
                         operand,
                         Self::resolved_type_to_mir_type(node.ty.unwrap()),
-                        "ptr_load",
                     )
                 }
             }
@@ -414,7 +400,6 @@ impl<'ast> Compiler {
             self.current_function.clone().unwrap(),
             Self::resolved_type_to_mir_type(alloc_ty),
             node.size as u32,
-            "alloc",
         )
     }
 
@@ -425,10 +410,9 @@ impl<'ast> Compiler {
             args.push(self.compile_expr(arg, block));
         }
 
-        let dest = self.mir_context.alloc_value(
-            Self::resolved_type_to_mir_type(node.ty.unwrap()),
-            "call_result",
-        );
+        let dest = self
+            .mir_context
+            .alloc_value(Self::resolved_type_to_mir_type(node.ty.unwrap()));
         self.mir_context
             .block_mut(block)
             .instructions
@@ -451,7 +435,7 @@ impl<'ast> Compiler {
         };
 
         self.mir_context
-            .build_constant(block, value, "literal")
+            .build_constant(block, value)
     }
 
     fn compile_loop(&mut self, node: &'ast LoopExpr, block: MirBlockId) -> MirValueId {
@@ -462,18 +446,14 @@ impl<'ast> Compiler {
         let (loop_block, loop_value) = self.mir_context.build_block(
             block,
             Self::resolved_type_to_mir_type(node.ty.expect("type checked")),
-            "loop",
         );
         self.block_stack.push(loop_block);
 
         if let Some(condition) = &node.condition {
             let result = self.compile_expr(&condition, loop_block);
-            let done = self.mir_context.build_unary(
-                loop_block,
-                result,
-                mir::UnaryOperator::Not,
-                "loop_done",
-            );
+            let done = self
+                .mir_context
+                .build_unary(loop_block, result, mir::UnaryOperator::Not);
             // leaving because the condition failed gives the loop no value
             self.mir_context
                 .build_conditional_exit(loop_block, loop_block, done, None);
@@ -499,12 +479,10 @@ impl<'ast> Compiler {
         let mut arms = vec![];
         for branch in &node.branches {
             // conditions are not exit targets, so their block is not pushed
-            let condition_block = self
-                .mir_context
-                .alloc_block("if_condition");
+            let condition_block = self.mir_context.alloc_block();
             let condition = self.compile_expr(&branch.condition, condition_block);
 
-            let body = self.mir_context.alloc_block("if_body");
+            let body = self.mir_context.alloc_block();
             self.compile_body(&branch.body, body);
             arms.push(mir::ChoiceArm { condition_block, condition, body });
         }
@@ -513,7 +491,7 @@ impl<'ast> Compiler {
             .otherwise
             .as_ref()
             .map(|otherwise| {
-                let body = self.mir_context.alloc_block("if_else");
+                let body = self.mir_context.alloc_block();
                 self.compile_body(otherwise, body);
                 body
             });
@@ -523,7 +501,6 @@ impl<'ast> Compiler {
             arms,
             otherwise,
             Self::resolved_type_to_mir_type(node.ty.expect("type checked")),
-            "if",
         )
     }
 
@@ -531,7 +508,6 @@ impl<'ast> Compiler {
         let (inner_block, block_result) = self.mir_context.build_block(
             block,
             Self::resolved_type_to_mir_type(node.ty.expect("type checked")),
-            "block",
         );
         self.compile_body(node, inner_block);
         block_result

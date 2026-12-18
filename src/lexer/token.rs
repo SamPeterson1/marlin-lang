@@ -18,7 +18,6 @@
 // Imports
 // -----------------------------------------------------------------------------
 
-use std::cmp;
 use std::fmt;
 use std::fmt::Display;
 
@@ -300,24 +299,6 @@ impl PositionRange {
             start: Position { line: 0, char: 0 },
             end: Position { line: 0, char: 0 },
         }
-    }
-
-    pub fn concat(a: &PositionRange, b: &PositionRange) -> PositionRange {
-        let start = Position {
-            line: cmp::min(a.start.line, b.start.line),
-            char: cmp::min(a.start.char, b.start.char),
-        };
-
-        let end = Position {
-            line: cmp::max(a.end.line, b.end.line),
-            char: cmp::max(a.end.char, b.end.char),
-        };
-
-        PositionRange { start, end }
-    }
-
-    pub fn new(start: Position, end: Position) -> Self {
-        Self { start, end }
     }
 }
 

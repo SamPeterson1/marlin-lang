@@ -255,28 +255,6 @@ impl Expr {
             }
         }
 
-        fn fold_unary_postfix<'src, I, E>() -> impl Fn(
-            Spanned<Expr, I::Span>,
-            Spanned<Token, I::Span>,
-            &mut MapExtra<'src, '_, I, E>,
-        ) -> Spanned<Expr, I::Span>
-        + Clone
-        where
-            I: Input<'src, Span = SimpleSpan<Position>>,
-            E: ParserExtra<'src, I>,
-        {
-            move |expr, op, extra| {
-                let span = extra.span();
-                let operator = Spanned { inner: op.inner.try_into().unwrap(), span: op.span };
-                let unary = UnaryExpr {
-                    operator,
-                    expr: Spanned { inner: Box::new(expr.inner), span: expr.span },
-                    ty: None,
-                };
-                Spanned { inner: Expr::Unary(Spanned { inner: unary, span }), span }
-            }
-        }
-
         // a[i] is sugar for *(a + i)
         fn fold_index<'src, I, E>() -> impl Fn(
             Spanned<Expr, I::Span>,

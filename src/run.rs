@@ -49,7 +49,7 @@ pub fn run_files(files: String, vx: bool) {
     //read file to string
     let source = std::fs::read_to_string(files).expect("Unable to read file");
 
-    let mut tokens = lexer::lex(&source);
+    let tokens = lexer::lex(&source);
     let mut program = crate::ast::Program::parser()
         .parse(IterInput::new(
             tokens.iter().cloned(),

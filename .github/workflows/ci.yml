@@ -33,7 +33,15 @@ jobs:
       - name: Check formatting
         run: nix develop --command ./fmt --check
 
-      # runs even if the formatting is wrong, so that one push reports both
+      # the steps below run even if an earlier one fails, so that one push reports everything
+
+      # `cargo rustc` rather than RUSTFLAGS, which would also rebuild every dependency
+      - name: Check for warnings
+        if: ${{ !cancelled() }}
+        run: |
+          nix develop --command cargo rustc --locked -- -D warnings
+          nix develop --command cargo rustc --locked --profile test -- -D warnings
+
       - name: Run tests
         if: ${{ !cancelled() }}
         run: nix develop --command cargo test --locked

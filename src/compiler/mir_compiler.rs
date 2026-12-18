@@ -144,13 +144,13 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 .add_function(&fn_name, fn_type, None);
             let entry = compiler
                 .context
-                .append_basic_block(fn_value, "entry");
+                .append_basic_block(fn_value, "");
             let body = compiler
                 .context
-                .append_basic_block(fn_value, "body");
+                .append_basic_block(fn_value, "");
             let ret = compiler
                 .context
-                .append_basic_block(fn_value, "return");
+                .append_basic_block(fn_value, "");
 
             compiler.functions.insert(
                 fn_name.clone(),
@@ -178,7 +178,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 .position_at_end(fn_struct.body.unwrap());
 
             for (i, param) in fn_item.args.iter().enumerate() {
-                let arg_ptr = compiler.alloca(mir.value(*param).ty, 1, "param");
+                let arg_ptr = compiler.alloca(mir.value(*param).ty, 1);
                 compiler
                     .builder
                     .build_store(
@@ -195,7 +195,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             }
 
             for alloc in &fn_item.allocs {
-                let ptr = compiler.alloca(alloc.ty, alloc.array_len, "var");
+                let ptr = compiler.alloca(alloc.ty, alloc.array_len);
                 compiler
                     .values
                     .insert(alloc.result, ptr.into());
@@ -256,18 +256,18 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
     }
 
     /// The stack slot a Block or Choice's exits store `result` to; None if it is Void.
-    fn result_slot(&self, result: MirValueId, name: &str) -> Option<PointerValue<'ctx>> {
-        (self.ty(result) != MirType::Void).then(|| self.alloca(self.ty(result), 1, name))
+    fn result_slot(&self, result: MirValueId) -> Option<PointerValue<'ctx>> {
+        (self.ty(result) != MirType::Void).then(|| self.alloca(self.ty(result), 1))
     }
 
-    fn alloca(&self, ty: MirType, array_len: u32, name: &str) -> PointerValue<'ctx> {
+    fn alloca(&self, ty: MirType, array_len: u32) -> PointerValue<'ctx> {
         if array_len > 1 {
             self.alloca_builder
-                .build_alloca(self.llvm_type(ty).array_type(array_len), name)
+                .build_alloca(self.llvm_type(ty).array_type(array_len), "")
                 .unwrap()
         } else {
             self.alloca_builder
-                .build_alloca(self.llvm_type(ty), name)
+                .build_alloca(self.llvm_type(ty), "")
                 .unwrap()
         }
     }
@@ -279,13 +279,13 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             .expect(&format!("MIR value {:?} used before it is defined", id).to_string())
     }
 
-    fn new_block(&self, name: &str) -> BasicBlock<'ctx> {
+    fn new_block(&self) -> BasicBlock<'ctx> {
         self.context.append_basic_block(
             self.current_fn
                 .as_ref()
                 .unwrap()
                 .fn_value,
-            name,
+            "",
         )
     }
 
@@ -322,7 +322,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
 
     /// Branches to `dest` if `condition` holds (always, if None), then continues in a fresh block.
     fn emit_branch(&mut self, condition: Option<MirValueId>, dest: BasicBlock<'ctx>) {
-        let continue_block = self.new_block("continue");
+        let continue_block = self.new_block();
         match condition {
             Some(condition) => {
                 let condition = self.value(condition).into_int_value();
@@ -347,13 +347,12 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
         result: MirValueId,
         slot: Option<PointerValue<'ctx>>,
         merge: BasicBlock<'ctx>,
-        name: &str,
     ) {
         self.builder.position_at_end(merge);
         if let Some(slot) = slot {
             let value = self
                 .builder
-                .build_load(self.llvm_type(self.ty(result)), slot, name)
+                .build_load(self.llvm_type(self.ty(result)), slot, "")
                 .unwrap();
             self.values.insert(result, value);
         }
@@ -385,7 +384,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                         .into(),
                     LiteralValue::String(ref value) => self
                         .builder
-                        .build_global_string_ptr(&value, "string")
+                        .build_global_string_ptr(&value, "")
                         .unwrap()
                         .as_pointer_value()
                         .into(),
@@ -413,7 +412,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
 
                 let value = self
                     .builder
-                    .build_call(fn_value, args.as_slice(), "call")
+                    .build_call(fn_value, args.as_slice(), "")
                     .unwrap();
 
                 match value.try_as_basic_value() {
@@ -427,18 +426,18 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 let value: BasicValueEnum<'ctx> = match (unary.operator, self.ty(unary.operand)) {
                     (UnaryOperator::Neg, MirType::F64) => self
                         .builder
-                        .build_float_neg(operand.into_float_value(), "neg")
+                        .build_float_neg(operand.into_float_value(), "")
                         .unwrap()
                         .into(),
                     (UnaryOperator::Neg, _) => self
                         .builder
-                        .build_int_neg(operand.into_int_value(), "neg")
+                        .build_int_neg(operand.into_int_value(), "")
                         .unwrap()
                         .into(),
                     // bitwise on I64, logical on I1
                     (UnaryOperator::Not, _) => self
                         .builder
-                        .build_not(operand.into_int_value(), "not")
+                        .build_not(operand.into_int_value(), "")
                         .unwrap()
                         .into(),
                 };
@@ -452,7 +451,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                     .into_pointer_value();
                 let value = self
                     .builder
-                    .build_load(ty, ptr, "load")
+                    .build_load(ty, ptr, "")
                     .unwrap();
                 self.values.insert(load.result, value);
             }
@@ -467,30 +466,29 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             }
 
             Instruction::Block(block) => {
-                let name = &self.mir.block(block.block).name;
-                let slot = self.result_slot(block.result, &format!("{name}_result"));
-                let header = self.new_block(name);
-                let exit = self.new_block(&format!("{name}_exit"));
+                let slot = self.result_slot(block.result);
+                let header = self.new_block();
+                let exit = self.new_block();
 
                 self.builder
                     .build_unconditional_branch(header)
                     .unwrap();
                 self.emit_block(block.block, Target { header, exit, slot });
 
-                self.emit_result(block.result, slot, exit, name);
+                self.emit_result(block.result, slot, exit);
             }
 
             Instruction::Choice(choice) => {
                 // exiting any arm leaves the Choice, storing to its result slot
-                let slot = self.result_slot(choice.result, "choice_result");
-                let merge = self.new_block("choice_merge");
+                let slot = self.result_slot(choice.result);
+                let merge = self.new_block();
 
                 for arm in &choice.arms {
                     // reached only once every earlier arm's condition has failed
                     self.emit_instructions(arm.condition_block);
 
-                    let body = self.new_block(&self.mir.block(arm.body).name);
-                    let next = self.new_block("choice_next");
+                    let body = self.new_block();
+                    let next = self.new_block();
                     let condition = self
                         .value(arm.condition)
                         .into_int_value();
@@ -515,7 +513,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                     }
                 }
 
-                self.emit_result(choice.result, slot, merge, "choice");
+                self.emit_result(choice.result, slot, merge);
             }
 
             Instruction::Jump(jump) => {
@@ -559,38 +557,38 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
 
         if self.ty(left) == MirType::F64 {
             let (l, r) = (l.into_float_value(), r.into_float_value());
-            let compare = |predicate, name| {
-                b.build_float_compare(predicate, l, r, name)
+            let compare = |predicate| {
+                b.build_float_compare(predicate, l, r, "")
                     .unwrap()
                     .into()
             };
             return match operator {
                 BinaryOperator::Add => b
-                    .build_float_add(l, r, "fadd")
+                    .build_float_add(l, r, "")
                     .unwrap()
                     .into(),
                 BinaryOperator::Sub => b
-                    .build_float_sub(l, r, "fsub")
+                    .build_float_sub(l, r, "")
                     .unwrap()
                     .into(),
                 BinaryOperator::Mul => b
-                    .build_float_mul(l, r, "fmul")
+                    .build_float_mul(l, r, "")
                     .unwrap()
                     .into(),
                 BinaryOperator::Div => b
-                    .build_float_div(l, r, "fdiv")
+                    .build_float_div(l, r, "")
                     .unwrap()
                     .into(),
                 BinaryOperator::Rem => b
-                    .build_float_rem(l, r, "frem")
+                    .build_float_rem(l, r, "")
                     .unwrap()
                     .into(),
-                BinaryOperator::Eq => compare(FloatPredicate::OEQ, "feq"),
-                BinaryOperator::Ne => compare(FloatPredicate::ONE, "fne"),
-                BinaryOperator::Lt => compare(FloatPredicate::OLT, "flt"),
-                BinaryOperator::Le => compare(FloatPredicate::OLE, "fle"),
-                BinaryOperator::Gt => compare(FloatPredicate::OGT, "fgt"),
-                BinaryOperator::Ge => compare(FloatPredicate::OGE, "fge"),
+                BinaryOperator::Eq => compare(FloatPredicate::OEQ),
+                BinaryOperator::Ne => compare(FloatPredicate::ONE),
+                BinaryOperator::Lt => compare(FloatPredicate::OLT),
+                BinaryOperator::Le => compare(FloatPredicate::OLE),
+                BinaryOperator::Gt => compare(FloatPredicate::OGT),
+                BinaryOperator::Ge => compare(FloatPredicate::OGE),
                 BinaryOperator::BitAnd
                 | BinaryOperator::BitOr
                 | BinaryOperator::BitXor
@@ -607,7 +605,7 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                     self.context.i8_type(),
                     l.into_pointer_value(),
                     &[r.into_int_value()],
-                    "ptr_arithmetic",
+                    "",
                 )
                 .unwrap()
                 .into()
@@ -615,49 +613,49 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
         }
 
         let (l, r) = (l.into_int_value(), r.into_int_value());
-        let compare = |predicate, name| {
-            b.build_int_compare(predicate, l, r, name)
+        let compare = |predicate| {
+            b.build_int_compare(predicate, l, r, "")
                 .unwrap()
                 .into()
         };
         match operator {
             BinaryOperator::Add => b
-                .build_int_add(l, r, "add")
+                .build_int_add(l, r, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Sub => b
-                .build_int_sub(l, r, "sub")
+                .build_int_sub(l, r, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Mul => b
-                .build_int_mul(l, r, "mul")
+                .build_int_mul(l, r, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Div => b
-                .build_int_signed_div(l, r, "div")
+                .build_int_signed_div(l, r, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Rem => b
-                .build_int_signed_rem(l, r, "rem")
+                .build_int_signed_rem(l, r, "")
                 .unwrap()
                 .into(),
-            BinaryOperator::BitAnd => b.build_and(l, r, "and").unwrap().into(),
-            BinaryOperator::BitOr => b.build_or(l, r, "or").unwrap().into(),
-            BinaryOperator::BitXor => b.build_xor(l, r, "xor").unwrap().into(),
+            BinaryOperator::BitAnd => b.build_and(l, r, "").unwrap().into(),
+            BinaryOperator::BitOr => b.build_or(l, r, "").unwrap().into(),
+            BinaryOperator::BitXor => b.build_xor(l, r, "").unwrap().into(),
             BinaryOperator::Shl => b
-                .build_left_shift(l, r, "shl")
+                .build_left_shift(l, r, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Shr => b
-                .build_right_shift(l, r, true, "shr")
+                .build_right_shift(l, r, true, "")
                 .unwrap()
                 .into(),
-            BinaryOperator::Eq => compare(IntPredicate::EQ, "eq"),
-            BinaryOperator::Ne => compare(IntPredicate::NE, "ne"),
-            BinaryOperator::Lt => compare(IntPredicate::SLT, "lt"),
-            BinaryOperator::Le => compare(IntPredicate::SLE, "le"),
-            BinaryOperator::Gt => compare(IntPredicate::SGT, "gt"),
-            BinaryOperator::Ge => compare(IntPredicate::SGE, "ge"),
+            BinaryOperator::Eq => compare(IntPredicate::EQ),
+            BinaryOperator::Ne => compare(IntPredicate::NE),
+            BinaryOperator::Lt => compare(IntPredicate::SLT),
+            BinaryOperator::Le => compare(IntPredicate::SLE),
+            BinaryOperator::Gt => compare(IntPredicate::SGT),
+            BinaryOperator::Ge => compare(IntPredicate::SGE),
         }
     }
 }
