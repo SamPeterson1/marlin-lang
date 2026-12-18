@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Format and test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # the toolchain and LLVM come from the flake
+          cmd-format: nix develop --command {0}
+          key: ${{ hashFiles('flake.lock') }}
+          workspaces: |
+            . -> target
+            tools/tidy -> ../../target/tidy
+
+      - name: Check formatting
+        run: nix develop --command ./fmt --check
+
+      # runs even if the formatting is wrong, so that one push reports both
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        run: nix develop --command cargo test --locked

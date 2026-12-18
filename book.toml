@@ -1,0 +1,14 @@
+[book]
+title = "Marlin"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+# a page listed in SUMMARY.md that doesn't exist is an error
+create-missing = false
+
+[output.html]
+site-url = "/marlin-lang/"
+git-repository-url = "https://github.com/SamPeterson1/marlin-lang"
+edit-url-template = "https://github.com/SamPeterson1/marlin-lang/edit/main/{path}"
