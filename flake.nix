@@ -29,6 +29,8 @@
               ncurses
               libxml2
               pkg-config
+
+              gh
             ];
 
             # REQUIRED: tells llvm-sys exactly which llvm-config to use
