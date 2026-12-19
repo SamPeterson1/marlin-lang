@@ -277,7 +277,7 @@ impl TypeChecker {
             Expr::Binary(binary) => self.check_binary(&mut binary.inner),
             Expr::Unary(unary) => self.check_unary(&mut unary.inner),
             Expr::Primary(primary) => match &mut primary.inner {
-                PrimaryExpr::Literal(literal) => Self::check_literal(&mut literal.inner),
+                PrimaryExpr::Literal(literal) => Self::check_literal(&mut literal.inner, false),
                 PrimaryExpr::Var(var) => {
                     println!("Resolved {:?} to {:?}", var.name.inner, var.inner.ty);
                     var.inner.ty.expect("resolved")
@@ -463,8 +463,15 @@ impl TypeChecker {
     }
 
     fn check_unary(&mut self, unary: &mut UnaryExpr) -> ResolvedType {
-        let operand = self.check_expr(&mut unary.expr.inner);
         let operator = &unary.operator.inner;
+        let operand = if *operator == UnaryOperator::Negative
+            && let Expr::Primary(primary) = &mut *unary.expr.inner
+            && let PrimaryExpr::Literal(literal) = &mut primary.inner
+        {
+            Self::check_literal(&mut literal.inner, true)
+        } else {
+            self.check_expr(&mut unary.expr.inner)
+        };
 
         let int_ty = ResolvedTypeEnum::Integer.into();
         let char_ty = ResolvedTypeEnum::Char.into();
@@ -518,8 +525,16 @@ impl TypeChecker {
         }
     }
 
-    fn check_literal(literal: &mut LiteralExpr) -> ResolvedType {
+    /// `negated` is whether the literal is the operand of a `-`, which puts 2^63 in range.
+    fn check_literal(literal: &mut LiteralExpr, negated: bool) -> ResolvedType {
+        let max_int = i64::MAX as u64 + negated as u64;
         let ty = match literal.value.inner {
+            Literal::Int(value) if value > max_int => {
+                panic!(
+                    "{}: integer literal is out of range",
+                    at(&literal.value.span)
+                )
+            }
             Literal::Int(_) => Integer.into(),
             Literal::Double(_) => Double.into(),
             Literal::Bool(_) => Boolean.into(),

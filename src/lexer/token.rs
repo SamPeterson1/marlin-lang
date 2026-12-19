@@ -66,20 +66,11 @@ pub enum Token {
     #[token(":")]
     Colon,
 
-    #[token("::")]
-    DoubleColon,
-
-    #[token(".")]
-    Dot,
-
     #[token(",")]
     Comma,
 
     #[token("=")]
     Assignment,
-
-    #[token("$")]
-    DollarSign,
 
     #[token("->")]
     Arrow,
@@ -101,15 +92,6 @@ pub enum Token {
 
     #[token(")")]
     RightParen,
-
-    #[token("from")]
-    From,
-
-    #[token("require")]
-    Require,
-
-    #[token("scope")]
-    Scope,
 
     #[token("+")]
     Plus,
@@ -165,20 +147,8 @@ pub enum Token {
     #[token(">>")]
     RightShift,
 
-    #[token("as")]
-    As,
-
-    #[token("extern")]
-    Extern,
-
-    #[token("new")]
-    New,
-
     #[token("let")]
     Let,
-
-    #[token("delete")]
-    Delete,
 
     #[token("if")]
     If,
@@ -198,21 +168,12 @@ pub enum Token {
     #[token("loop")]
     Loop,
 
-    #[token("break")]
-    Break,
-
     #[token("alloc")]
     Alloc,
 
     /// `result`, `result!`, `result!!`, ...: the number of `!` is how many blocks further out to exit.
     #[regex("result!*", |lex| lex.slice().len() - "result".len())]
     Result(usize),
-
-    #[token("return")]
-    Return,
-
-    #[token("impl")]
-    Impl,
 
     #[token("int")]
     Int,
@@ -225,9 +186,6 @@ pub enum Token {
 
     #[token("char")]
     Char,
-
-    #[token("struct")]
-    Struct,
 
     #[regex("[0-9]+", |lex| lex.slice().parse().map_err(|_| TokenError::Unknown))]
     IntLiteral(u64),
@@ -310,11 +268,8 @@ impl Display for Token {
             Token::Percentage => write!(f, "%"),
             Token::Carat => write!(f, "^"),
             Token::Colon => write!(f, ":"),
-            Token::DoubleColon => write!(f, "::"),
-            Token::Dot => write!(f, "."),
             Token::Comma => write!(f, ","),
             Token::Assignment => write!(f, "="),
-            Token::DollarSign => write!(f, "$"),
             Token::Arrow => write!(f, "->"),
             Token::LeftCurly => write!(f, "{{"),
             Token::RightCurly => write!(f, "}}"),

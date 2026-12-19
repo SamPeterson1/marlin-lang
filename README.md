@@ -5,20 +5,18 @@
 Marlin is a small compiled language. Its compiler, `marlinc`, is written in Rust and uses LLVM to
 produce native executables.
 
-```
-fn main() -> int {
-    putchar('H');
-    putchar('i');
-    putchar('\n');
-    result 0;
-}
-```
-
 **[Read the documentation](https://sampeterson1.github.io/marlin-lang/)**
 
 ## Quick start
 
-With [Nix](https://nixos.org) and flakes enabled:
+Install Nix with the [Determinate Nix installer](https://github.com/DeterminateSystems/nix-installer):
+
+```sh
+curl -fsSL https://install.determinate.systems/nix | sh -s -- install
+```
+
+Then, in a new terminal, run these from the root directory of the repository to build the compiler and
+run a program:
 
 ```sh
 nix develop
@@ -26,15 +24,6 @@ mkdir -p build
 cargo run -- hello_world.mar
 ./build/output
 ```
-
-[Getting started](https://sampeterson1.github.io/marlin-lang/getting-started.html) covers setting up
-without Nix.
-
-## Development
-
-- `cargo test` runs the tests.
-- `./fmt` formats the code. CI checks this.
-- The documentation is in [`docs/`](docs), and is published when `main` is updated.
 
 ## License
 
