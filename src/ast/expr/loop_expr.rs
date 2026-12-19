@@ -39,7 +39,6 @@ pub struct LoopExpr {
     pub condition: Option<SimpleSpanned<Box<Expr>, Position>>,
     pub increment: Option<SimpleSpanned<Box<Statement>, Position>>,
     pub body: SimpleSpanned<BlockExpr, Position>,
-    pub label: Option<SimpleSpanned<String, Position>>,
     /// Filled in by the type checker.
     pub ty: Option<ResolvedType>,
 }
@@ -57,20 +56,12 @@ impl LoopExpr {
         statement: parser!(Statement),
         expr: parser!(Expr),
     ) -> parser!(Self) {
-        //for [: label] ([initialization]; [condition]; [increment]) { body }
-        //while [: label] condition { body }
-        //loop [: label] { body }
+        //for ([initialization]; [condition]; [increment]) { body }
+        //while condition { body }
+        //loop { body }
         let body = BlockExpr::parser(statement.clone())
             .spanned()
             .boxed();
-
-        let label = just(Token::Colon)
-            .ignore_then(
-                select! { Token::Identifier(name) => name }
-                    .labelled("label")
-                    .spanned(),
-            )
-            .or_not();
 
         let condition = expr.clone().map(Box::new).spanned();
 
@@ -97,40 +88,34 @@ impl LoopExpr {
             .delimited_by(just(Token::LeftParen), just(Token::RightParen));
 
         let for_loop = just(Token::For)
-            .ignore_then(label.clone())
-            .then(for_header)
+            .ignore_then(for_header)
             .then(body.clone())
-            .map(|((label, ((initial, condition), increment)), body)| Self {
+            .map(|(((initial, condition), increment), body)| Self {
                 initial,
                 condition,
                 increment,
                 body,
-                label,
                 ty: None,
             });
 
         let while_loop = just(Token::While)
-            .ignore_then(label.clone())
-            .then(condition)
+            .ignore_then(condition)
             .then(body.clone())
-            .map(|((label, condition), body)| Self {
+            .map(|(condition, body)| Self {
                 initial: None,
                 condition: Some(condition),
                 increment: None,
                 body,
-                label,
                 ty: None,
             });
 
         let infinite_loop = just(Token::Loop)
-            .ignore_then(label)
-            .then(body)
-            .map(|(label, body)| Self {
+            .ignore_then(body)
+            .map(|body| Self {
                 initial: None,
                 condition: None,
                 increment: None,
                 body,
-                label,
                 ty: None,
             });
 
