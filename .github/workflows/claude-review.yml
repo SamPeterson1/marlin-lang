@@ -1,7 +1,7 @@
 name: Claude Review
 
 # Reviews each pull request with Claude Code and posts inline comments plus a summary.
-# Needs an ANTHROPIC_API_KEY repository secret (or swap in claude_code_oauth_token below).
+# Needs a CLAUDE_CODE_OAUTH_TOKEN repository secret (from `claude setup-token`), which bills a Claude subscription.
 
 on:
   pull_request:
@@ -33,8 +33,7 @@ jobs:
       - name: Review with Claude
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          # claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           use_sticky_comment: true
           prompt: |
             REPO: ${{ github.repository }}

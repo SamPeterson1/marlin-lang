@@ -2,7 +2,7 @@ name: Claude
 
 # Runs Claude Code when someone mentions @claude in an issue, a PR comment or a PR review.
 # Only people with write access to the repo can trigger it.
-# Needs an ANTHROPIC_API_KEY repository secret (or swap in claude_code_oauth_token below).
+# Needs a CLAUDE_CODE_OAUTH_TOKEN repository secret (from `claude setup-token`), which bills a Claude subscription.
 
 on:
   issue_comment:
@@ -43,8 +43,7 @@ jobs:
       - name: Run Claude
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          # claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: |
             --allowedTools "Bash(nix develop --command cargo build:*),Bash(nix develop --command cargo test:*),Bash(nix develop --command cargo run:*),Bash(nix develop --command ./fmt:*)"
             --append-system-prompt "Marlin's compiler is a Rust project whose toolchain and LLVM come from the Nix flake: run cargo and ./fmt through `nix develop --command`. Run ./fmt and cargo test before pushing changes."
