@@ -126,7 +126,7 @@ impl<'ast> Compiler {
             allocs: Vec::new(),
             args: Vec::new(),
             body: self.mir_context.alloc_block(),
-            ty: Self::resolved_type_to_mir_type(fn_item.ret_ty.into()),
+            ty: Self::resolved_type_to_mir_type(fn_item.ret_ty.inner.into()),
             ret_val: None,
         };
 
@@ -135,7 +135,7 @@ impl<'ast> Compiler {
         for (_, var_id, ty) in &mut fn_item.args {
             let arg_value = self
                 .mir_context
-                .alloc_value(Self::resolved_type_to_mir_type((*ty).into()));
+                .alloc_value(Self::resolved_type_to_mir_type(ty.inner.into()));
             mir_fn.args.push(arg_value);
             self.vars
                 .insert(var_id.unwrap(), arg_value);
@@ -179,7 +179,7 @@ impl<'ast> Compiler {
             .build_alloc(self.current_function.clone().unwrap(), var_ty);
 
         if let Some(expr) = &node.expr {
-            let value = self.compile_expr(&expr.inner, block);
+            let value = self.compile_expr(expr, block);
             self.mir_context
                 .build_store(block, ptr, value);
         }
@@ -196,8 +196,9 @@ impl<'ast> Compiler {
                 self.compile_result(&result.inner, block);
             }
             Statement::Expr(expr) => {
-                self.compile_expr(&expr.inner, block);
+                self.compile_expr(expr, block);
             }
+            Statement::Empty => {}
         };
     }
 
@@ -206,7 +207,7 @@ impl<'ast> Compiler {
         let ptr = self.compile_expr(&node.assignee, block);
         self.lvalue_mode.pop();
 
-        let value = self.compile_expr(&node.expr.inner, block);
+        let value = self.compile_expr(&node.expr, block);
         self.mir_context
             .build_store(block, ptr, value);
         value
@@ -229,7 +230,7 @@ impl<'ast> Compiler {
             Expr::Assignment(assignment) => self.compile_assignment(&assignment.inner, block),
             Expr::Binary(binary) => self.compile_binary(&binary.inner, block),
             Expr::Unary(unary) => self.compile_unary(&unary.inner, block),
-            Expr::Primary(primary) => self.compile_primary(&primary.inner, block),
+            Expr::Primary(primary) => self.compile_primary(primary, block),
         }
     }
 
@@ -253,6 +254,7 @@ impl<'ast> Compiler {
             BinaryOperator::LessEqual => mir::BinaryOperator::Le,
             BinaryOperator::Greater => mir::BinaryOperator::Gt,
             BinaryOperator::GreaterEqual => mir::BinaryOperator::Ge,
+            BinaryOperator::Index => return self.compile_index(node, block),
         };
 
         let left = self.compile_expr(&node.left, block);
@@ -308,17 +310,8 @@ impl<'ast> Compiler {
         let left_ty = expr_ty(&node.left);
 
         if left_ty.ptr_levels > 0 {
-            let elem_sz_bytes = if left_ty.ptr_levels > 1 {
-                8
-            } else {
-                match left_ty.base_ty {
-                    ResolvedTypeEnum::Boolean => 1,
-                    ResolvedTypeEnum::Char => 1,
-                    ResolvedTypeEnum::Double => 8,
-                    ResolvedTypeEnum::Integer => 8,
-                    ResolvedTypeEnum::Void => 1,
-                }
-            };
+            let elem_sz_bytes =
+                Self::size_of(ResolvedType { ptr_levels: left_ty.ptr_levels - 1, ..left_ty });
 
             let elem_sz_value = self
                 .mir_context
@@ -344,27 +337,68 @@ impl<'ast> Compiler {
         result
     }
 
+    // a[i] computes the address a + i * size and, unless an lvalue is wanted, loads from it
+    fn compile_index(&mut self, node: &'ast BinaryExpr, block: MirBlockId) -> MirValueId {
+        let elem_ty = node.ty.expect("type checked");
+
+        self.lvalue_mode.push(false);
+        let base = self.compile_expr(&node.left, block);
+        let index = self.compile_expr(&node.right, block);
+        self.lvalue_mode.pop();
+
+        let size = self
+            .mir_context
+            .build_constant(block, LiteralValue::I64(Self::size_of(elem_ty)));
+        let offset = self
+            .mir_context
+            .build_binary(block, index, size, mir::BinaryOperator::Mul);
+        let ptr = self
+            .mir_context
+            .build_binary(block, base, offset, mir::BinaryOperator::Add);
+
+        if *self.lvalue_mode.last().unwrap() {
+            ptr
+        } else {
+            self.mir_context
+                .build_load(block, ptr, Self::resolved_type_to_mir_type(elem_ty))
+        }
+    }
+
+    /// The size in bytes of a value of type `ty` in memory.
+    fn size_of(ty: ResolvedType) -> i64 {
+        if ty.ptr_levels > 0 {
+            return 8;
+        }
+        match ty.base_ty {
+            ResolvedTypeEnum::Boolean => 1,
+            ResolvedTypeEnum::Char => 1,
+            ResolvedTypeEnum::Double => 8,
+            ResolvedTypeEnum::Integer => 8,
+            ResolvedTypeEnum::Void => 1,
+        }
+    }
+
     fn compile_unary(&mut self, node: &'ast UnaryExpr, block: MirBlockId) -> MirValueId {
         match *node.operator {
             UnaryOperator::BitwiseNot | UnaryOperator::Not => {
-                let operand = self.compile_expr(&node.expr.inner, block);
+                let operand = self.compile_expr(&node.expr, block);
                 self.mir_context
                     .build_unary(block, operand, mir::UnaryOperator::Not)
             }
             UnaryOperator::Negative => {
-                let operand = self.compile_expr(&node.expr.inner, block);
+                let operand = self.compile_expr(&node.expr, block);
                 self.mir_context
                     .build_unary(block, operand, mir::UnaryOperator::Neg)
             }
             UnaryOperator::AddressOf => {
                 self.lvalue_mode.push(true);
-                let ptr = self.compile_expr(&node.expr.inner, block);
+                let ptr = self.compile_expr(&node.expr, block);
                 self.lvalue_mode.pop();
                 ptr
             }
             UnaryOperator::Deref => {
                 self.lvalue_mode.push(false);
-                let operand = self.compile_expr(&node.expr.inner, block);
+                let operand = self.compile_expr(&node.expr, block);
                 self.lvalue_mode.pop();
 
                 if *self.lvalue_mode.last().unwrap() {
@@ -383,8 +417,8 @@ impl<'ast> Compiler {
     fn compile_primary(&mut self, node: &'ast PrimaryExpr, block: MirBlockId) -> MirValueId {
         match node {
             PrimaryExpr::Call(call) => self.compile_call(&*call, block),
-            PrimaryExpr::Literal(literal) => self.compile_literal(&*literal, block),
-            PrimaryExpr::Var(var) => self.compile_var(&*var, block),
+            PrimaryExpr::Literal(literal) => self.compile_literal(literal, block),
+            PrimaryExpr::Var(var) => self.compile_var(var, block),
             PrimaryExpr::Parens(expr) => self.compile_expr(&*expr, block),
             PrimaryExpr::Alloc(alloc) => self.compile_alloc(&*alloc),
             PrimaryExpr::Loop(loop_expr) => self.compile_loop(&loop_expr.inner, block),
@@ -399,7 +433,7 @@ impl<'ast> Compiler {
         self.mir_context.build_array_alloc(
             self.current_function.clone().unwrap(),
             Self::resolved_type_to_mir_type(alloc_ty),
-            node.size as u32,
+            node.size.inner as u32,
         )
     }
 
@@ -428,7 +462,7 @@ impl<'ast> Compiler {
     fn compile_literal(&mut self, node: &'ast LiteralExpr, block: MirBlockId) -> MirValueId {
         let value = match *node.value {
             Literal::Int(value) => LiteralValue::I64(value as i64), //TODO: stupid
-            Literal::Double(value) => LiteralValue::F64(value),
+            Literal::Double(value) => LiteralValue::F64(value.into_inner()),
             Literal::Bool(value) => LiteralValue::I1(value),
             Literal::Char(value) => LiteralValue::I8(value),
             Literal::String(ref value) => LiteralValue::String(value.clone()),
@@ -439,10 +473,6 @@ impl<'ast> Compiler {
     }
 
     fn compile_loop(&mut self, node: &'ast LoopExpr, block: MirBlockId) -> MirValueId {
-        if let Some(initial) = &node.initial {
-            self.compile_statement(&*initial, block);
-        }
-
         let (loop_block, loop_value) = self.mir_context.build_block(
             block,
             Self::resolved_type_to_mir_type(node.ty.expect("type checked")),
@@ -461,10 +491,6 @@ impl<'ast> Compiler {
 
         // the body is the loop block itself, so `result` in it exits the loop
         self.compile_statements(&node.body, loop_block);
-
-        if let Some(increment) = &node.increment {
-            self.compile_statement(&*increment, loop_block);
-        }
 
         self.mir_context
             .build_jump(loop_block, loop_block);

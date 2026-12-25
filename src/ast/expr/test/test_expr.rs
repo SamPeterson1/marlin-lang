@@ -1,0 +1,233 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Tests for the expression parser (operators and their precedence) and the primary expression parser.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
+use super::AssignmentExpr;
+use super::BinaryExpr;
+use super::BinaryOperator;
+use super::Expr;
+use super::PrimaryExpr;
+use super::UnaryExpr;
+use super::UnaryOperator;
+use crate::ast::test_utils::assert_error;
+use crate::ast::test_utils::at;
+use crate::ast::test_utils::boxed_var;
+use crate::ast::test_utils::expr;
+use crate::ast::test_utils::label;
+use crate::ast::test_utils::parse;
+use crate::ast::test_utils::statement;
+use crate::ast::test_utils::token;
+use crate::lexer::Token;
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
+/// Writes an expression in prefix form, to show how it was grouped: `a + b` is `(Plus a b)`.
+///
+/// # Arguments
+/// - `expr`: the expression, whose operands must all be variables or operators.
+///
+/// # Panics
+/// If there is any other primary expression in `expr`.
+fn show(expr: &Expr) -> String {
+    match expr {
+        Expr::Assignment(node) => {
+            format!("(Assign {} {})", show(&node.assignee), show(&node.expr))
+        }
+        Expr::Binary(node) => {
+            format!(
+                "({:?} {} {})",
+                node.operator.inner,
+                show(&node.left),
+                show(&node.right)
+            )
+        }
+        Expr::Unary(node) => format!("({:?} {})", node.operator.inner, show(&node.expr)),
+        Expr::Primary(node) => match &node.inner {
+            PrimaryExpr::Var(var) => var.name.inner.clone(),
+            other => panic!("not a variable: {other:?}"),
+        },
+    }
+}
+
+/// Asserts how expressions are grouped.
+///
+/// # Arguments
+/// - `cases`: each source, with the grouping expected of it in the form `show` writes.
+///
+/// # Panics
+/// If a source doesn't parse, or is grouped differently.
+fn assert_grouping(cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        let expr = parse(Expr::parser(statement()), source).expect(source);
+        assert_eq!(show(&expr), *expected, "{source}");
+    }
+}
+
+#[test]
+fn test_expr_nodes() {
+    let assignment = AssignmentExpr {
+        assignee: boxed_var("a", 1),
+        expr: boxed_var("b", 5),
+        ty: None,
+    };
+    let binary = BinaryExpr {
+        left: boxed_var("a", 1),
+        operator: at(BinaryOperator::Plus, 3, 3),
+        right: boxed_var("b", 5),
+        ty: None,
+    };
+    let unary = UnaryExpr {
+        operator: at(UnaryOperator::Negative, 1, 1),
+        expr: boxed_var("a", 2),
+        ty: None,
+    };
+    // the operator's span is the brackets and everything between them
+    let index = BinaryExpr {
+        left: boxed_var("a", 1),
+        operator: at(BinaryOperator::Index, 2, 4),
+        right: boxed_var("b", 3),
+        ty: None,
+    };
+
+    let cases = [
+        ("a = b", Expr::Assignment(at(assignment, 1, 5))),
+        ("a + b", Expr::Binary(at(binary, 1, 5))),
+        ("-a", Expr::Unary(at(unary, 1, 2))),
+        ("a[b]", Expr::Binary(at(index, 1, 4))),
+    ];
+
+    for (source, expected) in cases {
+        assert_eq!(
+            parse(Expr::parser(statement()), source),
+            Ok(expected),
+            "{source}"
+        );
+    }
+}
+
+/// One operator from each precedence level, from loosest to tightest and then the reverse.
+#[test]
+fn test_expr_precedence() {
+    assert_grouping(&[
+        (
+            "a = b or c and d | e ^ f & g == h < i << j + k * -l[m]",
+            "(Assign a (Or b (And c (BitwiseOr d (BitwiseXor e (BitwiseAnd f (Equal g (Less h \
+             (LeftShift i (Plus j (Times k (Negative (Index l m)))))))))))))",
+        ),
+        (
+            "-a * b + c << d < e == f & g ^ h | i and j or k = l",
+            "(Assign (Or (And (BitwiseOr (BitwiseXor (BitwiseAnd (Equal (Less (LeftShift (Plus \
+             (Times (Negative a) b) c) d) e) f) g) h) i) j) k) l)",
+        ),
+    ]);
+}
+
+/// Every operator, chained with the others of its precedence level.
+#[test]
+fn test_expr_associativity() {
+    assert_grouping(&[
+        ("a = b = c", "(Assign a (Assign b c))"),
+        ("a or b or c", "(Or (Or a b) c)"),
+        ("a and b and c", "(And (And a b) c)"),
+        ("a | b | c", "(BitwiseOr (BitwiseOr a b) c)"),
+        ("a ^ b ^ c", "(BitwiseXor (BitwiseXor a b) c)"),
+        ("a & b & c", "(BitwiseAnd (BitwiseAnd a b) c)"),
+        ("a == b != c", "(NotEqual (Equal a b) c)"),
+        (
+            "a < b <= c > d >= e",
+            "(GreaterEqual (Greater (LessEqual (Less a b) c) d) e)",
+        ),
+        ("a << b >> c", "(RightShift (LeftShift a b) c)"),
+        ("a + b - c", "(Minus (Plus a b) c)"),
+        ("a * b / c % d", "(Modulo (Divide (Times a b) c) d)"),
+        (
+            "*&!-~a",
+            "(Deref (AddressOf (Not (Negative (BitwiseNot a)))))",
+        ),
+        ("a[b][c]", "(Index (Index a b) c)"),
+    ]);
+}
+
+#[test]
+fn test_expr_errors() {
+    let cases = [
+        ("a = ;", at(Token::Semicolon, 5, 5), label("variable")),
+        ("a + ;", at(Token::Semicolon, 5, 5), label("variable")),
+        ("-;", at(Token::Semicolon, 2, 2), label("variable")),
+        ("a[]", at(Token::RightSquare, 3, 3), label("variable")),
+        (
+            "a[b;",
+            at(Token::Semicolon, 4, 4),
+            token(Token::RightSquare),
+        ),
+    ];
+
+    for (source, found, expected) in cases {
+        assert_error(Expr::parser(statement()), source, found, expected);
+    }
+}
+
+#[test]
+fn test_primary_expr() {
+    let parse = |source| parse(PrimaryExpr::parser(statement(), expr()), source);
+
+    assert!(matches!(parse("loop {}"), Ok(PrimaryExpr::Loop(_))));
+    assert!(matches!(parse("if a {}"), Ok(PrimaryExpr::If(_))));
+    assert!(matches!(parse("{}"), Ok(PrimaryExpr::Block(_))));
+    assert!(matches!(parse("alloc int[3]"), Ok(PrimaryExpr::Alloc(_))));
+    assert!(matches!(parse("3"), Ok(PrimaryExpr::Literal(_))));
+    assert!(matches!(parse("f()"), Ok(PrimaryExpr::Call(_))));
+    assert!(matches!(parse("f"), Ok(PrimaryExpr::Var(_))));
+
+    // the outer span includes the parentheses
+    let inner = boxed_var("a", 2).inner;
+    assert_eq!(parse("(a)"), Ok(PrimaryExpr::Parens(at(inner, 1, 3))));
+}
+
+#[test]
+fn test_primary_expr_errors() {
+    let cases = [
+        (";", at(Token::Semicolon, 1, 1), token(Token::LeftParen)),
+        ("();", at(Token::RightParen, 2, 2), label("variable")),
+        ("(a;", at(Token::Semicolon, 3, 3), token(Token::RightParen)),
+    ];
+
+    for (source, found, expected) in cases {
+        assert_error(
+            PrimaryExpr::parser(statement(), expr()),
+            source,
+            found,
+            expected,
+        );
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------

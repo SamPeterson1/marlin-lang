@@ -124,29 +124,3 @@ while n > 0 {
 ```
 
 The value of a `while` expression is undefined if it ended because its condition was `false`
-
-### `for`
-
-`for` is followed by three parts in parentheses, separated by `;`s, and a block. The parts are:
-
-1. The initializer, a statement that runs once before the
-   loop.
-2. The condition, which must be an expression of type `bool` and is evaluated before each iteration. Without one, the loop
-   runs until a `result` exits it.
-3. The increment, an expression evaluated after each iteration.
-
-Any of them can be left out, but the `;`s are still required.
-
-```
-for (i = 1; i <= 10; i = i + 1) {
-    sum = sum + i;
-}
-```
-
-```
-for (; sum > 10;) {
-    sum = sum / 2;
-}
-```
-
-The value of a `for` expression is undefined if it ended because its condition was `false`

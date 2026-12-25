@@ -51,9 +51,6 @@ let int x = 3;
 };
 ```
 
-A variable declared in the header of a [`for`](expression-primitives.md#for) is visible in the header and the
-body.
-
 ## `result`
 
 `result` is followed by any number of `!`s and an expression. It evaluates the expression, exits a

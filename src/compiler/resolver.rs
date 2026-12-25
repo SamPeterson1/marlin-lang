@@ -69,7 +69,7 @@ impl Resolver {
 
     fn resolve_program(&mut self, program: &mut Program) {
         for item in &mut program.items {
-            match item {
+            match &mut item.inner {
                 ProgramItem::Fn(fn_item) => self.resolve_fn_item(fn_item),
             }
         }
@@ -87,7 +87,7 @@ impl Resolver {
                     .last_mut()
                     .expect("pushed by scoped");
                 if scope
-                    .insert(arg.0.inner.clone(), (id, arg.2.into()))
+                    .insert(arg.0.inner.clone(), (id, arg.2.inner.into()))
                     .is_some()
                 {
                     panic!("argument `{}` is declared twice", arg.0.inner);
@@ -100,8 +100,9 @@ impl Resolver {
     fn resolve_statement(&mut self, statement: &mut Statement) {
         match statement {
             Statement::Declaration(declaration) => self.resolve_declaration(&mut declaration.inner),
-            Statement::Result(result) => self.resolve_expr(&mut result.expr.inner),
-            Statement::Expr(expr) => self.resolve_expr(&mut expr.inner),
+            Statement::Result(result) => self.resolve_expr(&mut result.expr),
+            Statement::Expr(expr) => self.resolve_expr(expr),
+            Statement::Empty => {}
         }
     }
 
@@ -111,7 +112,7 @@ impl Resolver {
 
         // the initializer is resolved before the name is declared, so `let int x = x` reads the outer `x`
         if let Some(expr) = &mut declaration.expr {
-            self.resolve_expr(&mut expr.inner);
+            self.resolve_expr(expr);
         }
         declaration.id = Some(id);
 
@@ -156,14 +157,14 @@ impl Resolver {
     fn resolve_expr(&mut self, expr: &mut Expr) {
         match expr {
             Expr::Assignment(assignment) => {
-                self.resolve_expr(&mut assignment.inner.assignee.inner);
-                self.resolve_expr(&mut assignment.inner.expr.inner);
+                self.resolve_expr(&mut assignment.inner.assignee);
+                self.resolve_expr(&mut assignment.inner.expr);
             }
             Expr::Binary(binary) => {
-                self.resolve_expr(&mut binary.left.inner);
-                self.resolve_expr(&mut binary.right.inner);
+                self.resolve_expr(&mut binary.left);
+                self.resolve_expr(&mut binary.right);
             }
-            Expr::Unary(unary) => self.resolve_expr(&mut unary.expr.inner),
+            Expr::Unary(unary) => self.resolve_expr(&mut unary.expr),
             Expr::Primary(primary) => match &mut primary.inner {
                 PrimaryExpr::Literal(_) => {}
                 PrimaryExpr::Call(call) => self.resolve_call(&mut call.inner),
@@ -173,7 +174,7 @@ impl Resolver {
                 PrimaryExpr::Loop(loop_expr) => self.resolve_loop(&mut loop_expr.inner),
                 PrimaryExpr::If(if_expr) => {
                     for branch in &mut if_expr.inner.branches {
-                        self.resolve_expr(&mut branch.condition.inner);
+                        self.resolve_expr(&mut branch.condition);
                         self.resolve_block(&mut branch.body.inner);
                     }
                     if let Some(otherwise) = &mut if_expr.inner.otherwise {
@@ -200,20 +201,11 @@ impl Resolver {
         });
     }
 
-    // a for-loop's initializer is visible in its condition, increment and body, but not after the loop
     fn resolve_loop(&mut self, loop_expr: &mut LoopExpr) {
-        self.scoped(|resolver| {
-            if let Some(initial) = &mut loop_expr.initial {
-                resolver.resolve_statement(&mut initial.inner);
-            }
-            if let Some(condition) = &mut loop_expr.condition {
-                resolver.resolve_expr(&mut condition.inner);
-            }
-            if let Some(increment) = &mut loop_expr.increment {
-                resolver.resolve_statement(&mut increment.inner);
-            }
-            resolver.resolve_block(&mut loop_expr.body.inner);
-        });
+        if let Some(condition) = &mut loop_expr.condition {
+            self.resolve_expr(condition);
+        }
+        self.resolve_block(&mut loop_expr.body.inner);
     }
 }
 

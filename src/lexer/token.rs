@@ -21,10 +21,11 @@
 use std::fmt;
 use std::fmt::Display;
 
+#[cfg(test)]
+use chumsky::span::SimpleSpan;
 use logos::Lexer;
 use logos::Logos;
 use ordered_float::NotNan;
-use serde::Serialize;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -36,13 +37,7 @@ pub struct Position {
     char: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PositionRange {
-    start: Position,
-    end: Position,
-}
-
-#[derive(Debug, PartialEq, Clone, Default)]
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
 pub enum TokenError {
     #[default]
     Unknown,
@@ -156,9 +151,6 @@ pub enum Token {
     #[token("else")]
     Else,
 
-    #[token("for")]
-    For,
-
     #[token("fn")]
     Fn,
 
@@ -214,49 +206,28 @@ pub enum Token {
 // Impls
 // -----------------------------------------------------------------------------
 
+/// A zero span to be used in tests that don't care about token spans.
+#[cfg(test)]
+pub const ZERO_SPAN: SimpleSpan<Position> = SimpleSpan {
+    start: Position { line: 0, char: 0 },
+    end: Position { line: 0, char: 0 },
+    context: (),
+};
+
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}:{}", self.line, self.char)
     }
 }
 
-impl Serialize for Position {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(&format!("{}", self))
-    }
-}
-
 impl Position {
+    /// Makes a position.
+    ///
+    /// # Arguments
+    /// - `line`: the line number, starting from 1.
+    /// - `char`: the column number, starting from 1.
     pub fn new(line: usize, char: usize) -> Position {
         Position { line, char }
-    }
-}
-
-impl fmt::Display for PositionRange {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}-{}", self.start, self.end)
-    }
-}
-
-impl Serialize for PositionRange {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(&format!("[{} - {}]", self.start, self.end))
-    }
-}
-
-impl PositionRange {
-    #[allow(dead_code)]
-    pub fn zero() -> PositionRange {
-        PositionRange {
-            start: Position { line: 0, char: 0 },
-            end: Position { line: 0, char: 0 },
-        }
     }
 }
 
@@ -282,6 +253,13 @@ impl Display for Token {
     }
 }
 
+/// Strips the quotes from a char or string literal.
+///
+/// # Arguments
+/// - `lex`: the lexer, at the literal.
+///
+/// # Returns
+/// The characters between the quotes, and the length of the whole literal in bytes.
 fn inner_iter(lex: &mut Lexer<Token>) -> (impl Iterator<Item = char>, usize) {
     let slice = lex.slice();
     let inner = &slice[1..slice.len() - 1];
@@ -289,6 +267,13 @@ fn inner_iter(lex: &mut Lexer<Token>) -> (impl Iterator<Item = char>, usize) {
     (inner.chars(), slice.len())
 }
 
+/// Reads one character of a char or string literal, which may be an escape.
+///
+/// # Arguments
+/// - `chars`: the rest of the literal, which is advanced past the character.
+///
+/// # Returns
+/// The character, `None` at the end of the literal, or `Err` if the escape isn't a known one.
 fn parse_char(chars: &mut impl Iterator<Item = char>) -> Result<Option<char>, TokenError> {
     Ok(match chars.next() {
         Some(first) if first == '\\' => {
@@ -311,6 +296,13 @@ fn parse_char(chars: &mut impl Iterator<Item = char>) -> Result<Option<char>, To
     })
 }
 
+/// Reads the value of a string literal.
+///
+/// # Arguments
+/// - `lex`: the lexer, at the literal.
+///
+/// # Returns
+/// The string without its quotes and with its escapes replaced, or `Err` if an escape isn't a known one.
 fn parse_string(lex: &mut Lexer<Token>) -> Result<String, TokenError> {
     let (mut chars, len) = inner_iter(lex);
     let mut result = String::with_capacity(len);

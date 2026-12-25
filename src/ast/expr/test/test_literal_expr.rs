@@ -1,0 +1,74 @@
+// =============================================================================
+// Copyright (C) 2026 Sam Peterson
+// Licensed under the GNU General Public License v3.0; see LICENSE.
+//
+// Description:
+// Tests for the literal expression parser. How each literal is written is left to the lexer's tests.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Macros
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Modules
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Imports
+// -----------------------------------------------------------------------------
+
+use ordered_float::NotNan;
+
+use super::Literal;
+use super::LiteralExpr;
+use crate::ast::test_utils::assert_error;
+use crate::ast::test_utils::at;
+use crate::ast::test_utils::label;
+use crate::ast::test_utils::parse;
+use crate::lexer::Token;
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Traits
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Impls
+// -----------------------------------------------------------------------------
+
+#[test]
+fn test_literal_expr() {
+    let cases = [
+        ("42", Literal::Int(42)),
+        ("1.5", Literal::Double(NotNan::new(1.5).unwrap())),
+        ("true", Literal::Bool(true)),
+        ("'a'", Literal::Char('a')),
+        ("\"hi\"", Literal::String("hi".to_string())),
+    ];
+
+    for (source, literal) in cases {
+        assert_eq!(
+            parse(LiteralExpr::parser(), source),
+            Ok(LiteralExpr { value: at(literal, 1, source.len()), ty: None }),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn test_literal_expr_errors() {
+    assert_error(
+        LiteralExpr::parser(),
+        ";",
+        at(Token::Semicolon, 1, 1),
+        label("literal"),
+    );
+}
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------
