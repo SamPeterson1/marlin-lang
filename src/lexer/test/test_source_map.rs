@@ -105,6 +105,20 @@ fn test_trailing_newline() {
     );
 }
 
+#[test]
+fn test_non_ascii_source() {
+    // é is 2 bytes and 🦀 is 4, but each is one column
+    let source = "é🦀a\nb";
+    let map = SourceMap::new(source);
+
+    assert_eq!(map.position(0), Position::new(1, 1));
+    assert_eq!(map.position(2), Position::new(1, 2));
+    // the last byte of a character is still in its column
+    assert_eq!(map.position(5), Position::new(1, 2));
+    assert_eq!(map.position(6), Position::new(1, 3));
+    assert_eq!(map.position(8), Position::new(2, 1));
+}
+
 // -----------------------------------------------------------------------------
 // Tests
 // -----------------------------------------------------------------------------

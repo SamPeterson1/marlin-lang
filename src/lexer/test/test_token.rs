@@ -75,7 +75,6 @@ fn test_lexer() {
         (vec!["let"], vec![Ok(Token::Let)]),
         (vec!["if"], vec![Ok(Token::If)]),
         (vec!["else"], vec![Ok(Token::Else)]),
-        (vec!["for"], vec![Ok(Token::For)]),
         (vec!["fn"], vec![Ok(Token::Fn)]),
         (vec!["while"], vec![Ok(Token::While)]),
         (vec!["loop"], vec![Ok(Token::Loop)]),

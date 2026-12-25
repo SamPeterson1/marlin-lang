@@ -202,10 +202,10 @@ impl TypeChecker {
         let mut arg_types = Vec::new();
 
         for (_, _, arg_type) in &fn_item.args {
-            arg_types.push((*arg_type).into());
+            arg_types.push(arg_type.inner.into());
         }
 
-        let ret_type = fn_item.ret_ty.into();
+        let ret_type = fn_item.ret_ty.inner.into();
 
         self.fn_types
             .insert(fn_item.name.to_string(), FnType { ret_type, arg_types });
@@ -222,9 +222,7 @@ impl TypeChecker {
             Statement::Result(result) => {
                 let depth = result.inner.depth;
                 let expr = &mut result.inner.expr;
-                let ty = self
-                    .check_expr(&mut expr.inner)
-                    .as_rvalue();
+                let ty = self.check_expr(expr).as_rvalue();
                 Self::expect_value(ty, &expr.span, "a result");
 
                 let index = self
@@ -250,8 +248,9 @@ impl TypeChecker {
                 }
             }
             Statement::Expr(expr) => {
-                self.check_expr(&mut expr.inner);
+                self.check_expr(expr);
             }
+            Statement::Empty => {}
         }
     }
 
@@ -261,7 +260,7 @@ impl TypeChecker {
             .inner
             .into();
         if let Some(expr) = &mut declaration.expr {
-            let ty = self.check_expr(&mut expr.inner);
+            let ty = self.check_expr(expr);
             Self::expect(
                 ty,
                 declared,
@@ -279,8 +278,8 @@ impl TypeChecker {
             Expr::Primary(primary) => match &mut primary.inner {
                 PrimaryExpr::Literal(literal) => Self::check_literal(&mut literal.inner, false),
                 PrimaryExpr::Var(var) => {
-                    println!("Resolved {:?} to {:?}", var.name.inner, var.inner.ty);
-                    var.inner.ty.expect("resolved")
+                    println!("Resolved {:?} to {:?}", var.name.inner, var.ty);
+                    var.ty.expect("resolved")
                 }
                 PrimaryExpr::Parens(expr) => self.check_expr(&mut expr.inner),
                 PrimaryExpr::Call(call) => self.check_call(&mut call.inner),
@@ -293,14 +292,14 @@ impl TypeChecker {
     }
 
     fn check_assignment(&mut self, assignment: &mut AssignmentExpr) -> ResolvedType {
-        let assignee = self.check_expr(&mut assignment.assignee.inner);
+        let assignee = self.check_expr(&mut assignment.assignee);
 
         if !assignee.is_lvalue {
             panic!("Assignment to non-lvalue");
         }
 
         let ty = self
-            .check_expr(&mut assignment.expr.inner)
+            .check_expr(&mut assignment.expr)
             .as_rvalue();
 
         Self::expect(
@@ -314,15 +313,11 @@ impl TypeChecker {
         ty
     }
 
-    // mirrors compile_loop: the initializer runs outside the loop block; the condition, body and increment inside it
+    // mirrors compile_loop: the condition and body both run inside the loop block
     fn check_loop(&mut self, loop_expr: &mut LoopExpr) -> ResolvedType {
-        if let Some(initial) = &mut loop_expr.initial {
-            self.check_statement(&mut initial.inner);
-        }
-
         let ty = self.block(|checker| {
             if let Some(condition) = &mut loop_expr.condition {
-                let ty = checker.check_expr(&mut condition.inner);
+                let ty = checker.check_expr(condition);
                 Self::expect(
                     ty,
                     ResolvedTypeEnum::Boolean.into(),
@@ -332,9 +327,6 @@ impl TypeChecker {
             }
             // the body is the loop block itself, not a block of its own
             checker.check_statements(&mut loop_expr.body.inner);
-            if let Some(increment) = &mut loop_expr.increment {
-                checker.check_statement(&mut increment.inner);
-            }
         });
 
         loop_expr.body.inner.ty = Some(ty);
@@ -346,7 +338,7 @@ impl TypeChecker {
     // so all arms share a single block_stack entry
     fn check_if(&mut self, if_expr: &mut IfExpr) -> ResolvedType {
         for branch in &mut if_expr.branches {
-            let ty = self.check_expr(&mut branch.condition.inner);
+            let ty = self.check_expr(&mut branch.condition);
             Self::expect(
                 ty,
                 ResolvedTypeEnum::Boolean.into(),
@@ -388,7 +380,7 @@ impl TypeChecker {
     }
 
     fn check_alloc(&mut self, alloc: &mut AllocExpr) -> ResolvedType {
-        let mut alloc_ty: ResolvedType = alloc.alloc_ty.into();
+        let mut alloc_ty: ResolvedType = alloc.alloc_ty.inner.into();
         alloc_ty.ptr_levels += 1;
         alloc.ty = Some(alloc_ty);
         alloc_ty
@@ -411,14 +403,36 @@ impl TypeChecker {
     }
 
     fn check_binary(&mut self, binary: &mut BinaryExpr) -> ResolvedType {
-        let left = self.check_expr(&mut binary.left.inner);
-        let right = self.check_expr(&mut binary.right.inner);
+        let left = self.check_expr(&mut binary.left);
+        let right = self.check_expr(&mut binary.right);
         let operator = binary.operator.inner;
 
         let int_ty = ResolvedTypeEnum::Integer.into();
         let char_ty = ResolvedTypeEnum::Char.into();
         let double_ty = ResolvedTypeEnum::Double.into();
         let bool_ty = ResolvedTypeEnum::Boolean.into();
+
+        // a[i]: `a` must be a pointer and `i` an int; the result is the element, which can be assigned to
+        if operator == BinaryOperator::Index {
+            if left.ptr_levels == 0 {
+                panic!(
+                    "{}: only a pointer can be indexed, found {left:?}",
+                    at(&binary.left.span)
+                );
+            }
+            if right != int_ty {
+                panic!(
+                    "{}: an index must be an int, found {right:?}",
+                    at(&binary.right.span)
+                );
+            }
+
+            let mut ty = left;
+            ty.ptr_levels -= 1;
+            ty.is_lvalue = true;
+            binary.ty = Some(ty);
+            return ty;
+        }
 
         // which operand types the operator takes (both sides must match), and whether it yields Boolean
         use BinaryOperator::*;
@@ -429,6 +443,7 @@ impl TypeChecker {
             And | Or => (&[bool_ty], false),
             Less | LessEqual | Greater | GreaterEqual => (&[int_ty, char_ty, double_ty], true),
             Equal | NotEqual => (&[int_ty, char_ty, double_ty, bool_ty], true),
+            Index => unreachable!("checked above"),
         };
 
         if operator == BinaryOperator::Plus && left.ptr_levels > 0 {
@@ -470,7 +485,7 @@ impl TypeChecker {
         {
             Self::check_literal(&mut literal.inner, true)
         } else {
-            self.check_expr(&mut unary.expr.inner)
+            self.check_expr(&mut unary.expr)
         };
 
         let int_ty = ResolvedTypeEnum::Integer.into();

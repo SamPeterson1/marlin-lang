@@ -37,6 +37,13 @@ use crate::lexer::token::Token;
 // Impls
 // -----------------------------------------------------------------------------
 
+/// Turns source text into tokens. Invalid tokens are printed and left out.
+///
+/// # Arguments
+/// - `source`: the whole source.
+///
+/// # Returns
+/// Each token, with the positions of its first and last characters.
 pub fn lex(source: &str) -> Vec<(Token, SimpleSpan<Position>)> {
     let source_map = SourceMap::new(source);
     Token::lexer(source)

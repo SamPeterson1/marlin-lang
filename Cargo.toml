@@ -24,3 +24,8 @@ rodeo = "0.2.1"
 logos = "0.16.1"
 ordered-float = "5.3.0"
 chumsky = { version = "0.13.0", features = ["pratt"] }
+educe = { version = "0.8.2", default-features = false, features = ["PartialEq"] }
+
+[dev-dependencies]
+rand = "0.10.5"
+strum = { version = "0.28.0", features = ["derive"] }

@@ -24,7 +24,9 @@ use crate::lexer::token::Position;
 // Types
 // -----------------------------------------------------------------------------
 
-pub struct SourceMap {
+pub struct SourceMap<'src> {
+    source: &'src str,
+    /// The byte offset that each line starts at.
     line_starts: Vec<usize>,
 }
 
@@ -36,26 +38,42 @@ pub struct SourceMap {
 // Impls
 // -----------------------------------------------------------------------------
 
-impl SourceMap {
-    pub fn new(source: &str) -> Self {
+impl<'src> SourceMap<'src> {
+    /// Finds where each line of a source file starts.
+    ///
+    /// # Arguments
+    /// - `source`: the whole source.
+    pub fn new(source: &'src str) -> Self {
         Self {
+            source,
             line_starts: std::iter::once(0)
                 .chain(
                     source
-                        .chars()
-                        .enumerate()
-                        .filter_map(|(i, char)| if char == '\n' { Some(i + 1) } else { None }),
+                        .match_indices('\n')
+                        .map(|(i, _)| i + 1),
                 )
                 .collect(),
         }
     }
 
+    /// Converts a byte offset in the source to a position.
+    ///
+    /// # Arguments
+    /// - `index`: the byte offset.
+    ///
+    /// # Returns
+    /// The line and column, both from 1. The column counts characters, not bytes.
     pub fn position(&self, index: usize) -> Position {
         let line_idx = self
             .line_starts
             .partition_point(|&i| index >= i)
             - 1;
-        let char_idx = index - self.line_starts[line_idx];
+        let line_start = self.line_starts[line_idx];
+        let char_idx = self.source[line_start..]
+            .char_indices()
+            .skip(1)
+            .take_while(|(i, _)| line_start + i <= index)
+            .count();
 
         Position::new(line_idx + 1, char_idx + 1)
     }
