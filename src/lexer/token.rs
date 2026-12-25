@@ -26,6 +26,10 @@ use chumsky::span::SimpleSpan;
 use logos::Lexer;
 use logos::Logos;
 use ordered_float::NotNan;
+#[cfg(test)]
+use strum::EnumDiscriminants;
+#[cfg(test)]
+use strum::VariantArray;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -44,6 +48,8 @@ pub enum TokenError {
 }
 
 #[derive(Logos, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(EnumDiscriminants))]
+#[cfg_attr(test, strum_discriminants(name(TokenKind), derive(VariantArray)))]
 #[logos(error = TokenError, skip r"[ \t\n\r]+")]
 pub enum Token {
     #[token(";")]

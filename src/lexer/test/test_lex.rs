@@ -39,6 +39,14 @@ use crate::lexer::token::Token;
 // -----------------------------------------------------------------------------
 
 #[test]
+fn test_lex_empty() {
+    assert_eq!(lex::lex(""), vec![]);
+    assert_eq!(lex::lex(" \n\t"), vec![]);
+    // nothing but an invalid token
+    assert_eq!(lex::lex("?"), vec![]);
+}
+
+#[test]
 fn test_lex() {
     let line1 = "before ? after\n".to_string();
     let line2 = "newline";
