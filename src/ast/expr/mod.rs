@@ -186,64 +186,6 @@ type FoldExtra<'src, 'b, I> = MapExtra<
 // Impls
 // -----------------------------------------------------------------------------
 
-impl TryFrom<Token> for BinaryOperator {
-    type Error = ();
-
-    /// Converts an operator token to its binary operator.
-    ///
-    /// # Arguments
-    /// - `value`: the token.
-    ///
-    /// # Returns
-    /// The operator, or `Err` if the token isn't a binary operator. An index has no single token, so it is
-    /// never returned.
-    fn try_from(value: Token) -> Result<Self, Self::Error> {
-        match value {
-            Token::Plus => Ok(BinaryOperator::Plus),
-            Token::Minus => Ok(BinaryOperator::Minus),
-            Token::Star => Ok(BinaryOperator::Times),
-            Token::Slash => Ok(BinaryOperator::Divide),
-            Token::Greater => Ok(BinaryOperator::Greater),
-            Token::GreaterEqual => Ok(BinaryOperator::GreaterEqual),
-            Token::Less => Ok(BinaryOperator::Less),
-            Token::LessEqual => Ok(BinaryOperator::LessEqual),
-            Token::Equal => Ok(BinaryOperator::Equal),
-            Token::NotEqual => Ok(BinaryOperator::NotEqual),
-            Token::And => Ok(BinaryOperator::And),
-            Token::Or => Ok(BinaryOperator::Or),
-            Token::Bar => Ok(BinaryOperator::BitwiseOr),
-            Token::Ampersand => Ok(BinaryOperator::BitwiseAnd),
-            Token::Carat => Ok(BinaryOperator::BitwiseXor),
-            Token::Percentage => Ok(BinaryOperator::Modulo),
-            Token::LeftShift => Ok(BinaryOperator::LeftShift),
-            Token::RightShift => Ok(BinaryOperator::RightShift),
-            _ => Err(()),
-        }
-    }
-}
-
-impl TryFrom<Token> for UnaryOperator {
-    type Error = ();
-
-    /// Converts an operator token to its unary operator.
-    ///
-    /// # Arguments
-    /// - `value`: the token.
-    ///
-    /// # Returns
-    /// The operator, or `Err` if the token isn't a unary operator.
-    fn try_from(value: Token) -> Result<Self, Self::Error> {
-        match value {
-            Token::Star => Ok(UnaryOperator::Deref),
-            Token::Ampersand => Ok(UnaryOperator::AddressOf),
-            Token::Not => Ok(UnaryOperator::Not),
-            Token::Minus => Ok(UnaryOperator::Negative),
-            Token::Tilda => Ok(UnaryOperator::BitwiseNot),
-            _ => Err(()),
-        }
-    }
-}
-
 #[cfg(test)]
 impl TryFrom<BinaryOperator> for Token {
     type Error = ();
@@ -323,20 +265,16 @@ impl Expr {
     ///
     /// # Arguments
     /// - `left`: the left operand.
-    /// - `op`: the operator's token.
+    /// - `operator`: the operator.
     /// - `right`: the right operand.
     /// - `extra`: gives the span of the whole expression.
-    ///
-    /// # Panics
-    /// If `op` isn't a binary operator.
     fn fold_binary<'src, I: TokenIter<'src>>(
         left: SimpleSpanned<Box<Expr>, Position>,
-        op: SimpleSpanned<Token, Position>,
+        operator: SimpleSpanned<BinaryOperator, Position>,
         right: SimpleSpanned<Box<Expr>, Position>,
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let operator = Spanned { inner: op.inner.try_into().unwrap(), span: op.span };
         let binary = BinaryExpr { left, operator, right, ty: None };
         Spanned {
             inner: Box::new(Expr::Binary(Spanned { inner: binary, span })),
@@ -347,19 +285,15 @@ impl Expr {
     /// Builds the node for a unary expression, for the pratt parser in `parser`.
     ///
     /// # Arguments
-    /// - `op`: the operator's token.
+    /// - `operator`: the operator.
     /// - `expr`: the operand.
     /// - `extra`: gives the span of the whole expression.
-    ///
-    /// # Panics
-    /// If `op` isn't a unary operator.
     fn fold_unary_prefix<'src, I: TokenIter<'src>>(
-        op: SimpleSpanned<Token, Position>,
+        operator: SimpleSpanned<UnaryOperator, Position>,
         expr: SimpleSpanned<Box<Expr>, Position>,
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let operator = Spanned { inner: op.inner.try_into().unwrap(), span: op.span };
         let unary = UnaryExpr { operator, expr, ty: None };
         Spanned {
             inner: Box::new(Expr::Unary(Spanned { inner: unary, span })),
@@ -427,69 +361,102 @@ impl Expr {
                     ),
                     infix(
                         Associativity::Left(1),
-                        just(Token::Or).spanned(),
+                        select! { Token::Or => BinaryOperator::Or }
+                            .labelled("binary operator")
+                            .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(2),
-                        just(Token::And).spanned(),
+                        select! { Token::And => BinaryOperator::And }
+                            .labelled("binary operator")
+                            .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(3),
-                        just(Token::Bar).spanned(),
+                        select! { Token::Bar => BinaryOperator::BitwiseOr }
+                            .labelled("binary operator")
+                            .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(4),
-                        just(Token::Carat).spanned(),
+                        select! { Token::Carat => BinaryOperator::BitwiseXor }
+                            .labelled("binary operator")
+                            .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(5),
-                        just(Token::Ampersand).spanned(),
+                        select! { Token::Ampersand => BinaryOperator::BitwiseAnd }
+                            .labelled("binary operator")
+                            .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(6),
-                        one_of([Token::Equal, Token::NotEqual]).spanned(),
+                        select! {
+                            Token::Equal => BinaryOperator::Equal,
+                            Token::NotEqual => BinaryOperator::NotEqual,
+                        }
+                        .labelled("binary operator")
+                        .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(7),
-                        one_of([
-                            Token::Less,
-                            Token::LessEqual,
-                            Token::Greater,
-                            Token::GreaterEqual,
-                        ])
+                        select! {
+                            Token::Less => BinaryOperator::Less,
+                            Token::LessEqual => BinaryOperator::LessEqual,
+                            Token::Greater => BinaryOperator::Greater,
+                            Token::GreaterEqual => BinaryOperator::GreaterEqual,
+                        }
+                        .labelled("binary operator")
                         .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(8),
-                        one_of([Token::LeftShift, Token::RightShift]).spanned(),
+                        select! {
+                            Token::LeftShift => BinaryOperator::LeftShift,
+                            Token::RightShift => BinaryOperator::RightShift,
+                        }
+                        .labelled("binary operator")
+                        .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(9),
-                        one_of([Token::Plus, Token::Minus]).spanned(),
+                        select! {
+                            Token::Plus => BinaryOperator::Plus,
+                            Token::Minus => BinaryOperator::Minus,
+                        }
+                        .labelled("binary operator")
+                        .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(10),
-                        one_of([Token::Star, Token::Slash, Token::Percentage]).spanned(),
+                        select! {
+                            Token::Star => BinaryOperator::Times,
+                            Token::Slash => BinaryOperator::Divide,
+                            Token::Percentage => BinaryOperator::Modulo,
+                        }
+                        .labelled("binary operator")
+                        .spanned(),
                         Self::fold_binary,
                     ),
                     prefix(
                         11,
-                        one_of(&[
-                            Token::Star,
-                            Token::Ampersand,
-                            Token::Not,
-                            Token::Minus,
-                            Token::Tilda,
-                        ])
+                        select! {
+                            Token::Star => UnaryOperator::Deref,
+                            Token::Ampersand => UnaryOperator::AddressOf,
+                            Token::Not => UnaryOperator::Not,
+                            Token::Minus => UnaryOperator::Negative,
+                            Token::Tilda => UnaryOperator::BitwiseNot,
+                        }
+                        .labelled("unary operator")
                         .spanned(),
                         Self::fold_unary_prefix,
                     ),

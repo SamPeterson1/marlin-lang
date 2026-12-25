@@ -177,6 +177,12 @@ fn test_expr_associativity() {
 #[test]
 fn test_expr_errors() {
     let cases = [
+        (
+            "a b",
+            at(Token::Identifier("b".to_string()), 3, 3),
+            label("binary operator"),
+        ),
+        ("+a", at(Token::Plus, 1, 1), label("unary operator")),
         ("a = ;", at(Token::Semicolon, 5, 5), label("variable")),
         ("a + ;", at(Token::Semicolon, 5, 5), label("variable")),
         ("-;", at(Token::Semicolon, 2, 2), label("variable")),

@@ -25,8 +25,8 @@ Below are some examples of valid and invalid identifiers.
 The following keywords are reserved and cannot be used as identifiers.
 
 ```text
-alloc  and    bool  char  double  else  false  fn   for
-if     int    let   loop  or      result  true  void  while
+alloc  and  bool  char  double  else    false  fn    if
+int    let  loop  or    result  true    void   while
 ```
 
 ## Integer literals
