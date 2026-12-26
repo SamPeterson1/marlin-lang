@@ -50,7 +50,12 @@ fn test_call_expr() {
     for (source, args) in cases {
         assert_eq!(
             parse(CallExpr::parser(expr()), source),
-            Ok(CallExpr { fn_name: at("f".to_string(), 1, 1), args, ty: None }),
+            Ok(CallExpr {
+                fn_name: at("f".to_string(), 1, 1),
+                fn_ty: None,
+                args,
+                ty: None
+            }),
             "{source}"
         );
     }

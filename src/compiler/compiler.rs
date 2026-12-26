@@ -51,8 +51,8 @@ use crate::compiler::mir::MirContext;
 use crate::compiler::mir::MirFunction;
 use crate::compiler::mir::MirType;
 use crate::compiler::mir::MirValueId;
-use crate::compiler::type_checker::ResolvedType;
-use crate::compiler::type_checker::ResolvedTypeEnum;
+use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::ResolvedTypeEnum;
 
 // -----------------------------------------------------------------------------
 // Types

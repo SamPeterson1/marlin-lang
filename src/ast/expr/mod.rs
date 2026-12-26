@@ -34,7 +34,6 @@ pub use literal_expr::Literal;
 pub use literal_expr::LiteralExpr;
 pub use loop_expr::LoopExpr;
 pub use var_expr::VarExpr;
-pub use var_expr::VarId;
 
 use std::fmt::Debug;
 
@@ -60,7 +59,7 @@ use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
-use crate::compiler::type_checker::ResolvedType;
+use crate::compiler::resolver::ResolvedType;
 use crate::lexer::Position;
 use crate::lexer::Token;
 

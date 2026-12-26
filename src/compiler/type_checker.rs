@@ -20,6 +20,10 @@
 
 use std::collections::HashMap;
 
+use ResolvedTypeEnum::Boolean;
+use ResolvedTypeEnum::Char;
+use ResolvedTypeEnum::Double;
+use ResolvedTypeEnum::Integer;
 use chumsky::span::SimpleSpan;
 
 use crate::ast::AllocExpr;
@@ -43,38 +47,13 @@ use crate::ast::ProgramItem;
 use crate::ast::Statement;
 use crate::ast::UnaryExpr;
 use crate::ast::UnaryOperator;
+use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::ResolvedTypeEnum;
 use crate::lexer::Position;
-
-use ResolvedTypeEnum::Boolean;
-use ResolvedTypeEnum::Char;
-use ResolvedTypeEnum::Double;
-use ResolvedTypeEnum::Integer;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResolvedTypeEnum {
-    Integer,
-    Double,
-    Boolean,
-    Char,
-    Void,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ResolvedType {
-    pub base_ty: ResolvedTypeEnum,
-    pub ptr_levels: u32,
-    pub is_lvalue: bool,
-}
-
-#[derive(Clone)]
-pub struct FnType {
-    ret_type: ResolvedType,
-    arg_types: Vec<ResolvedType>,
-}
 
 /// Fills in `parsed_type` on every value-yielding expression, and panics on a type error.
 /// Runs after the resolver, which has already given every var its declared type.
@@ -84,8 +63,27 @@ pub struct TypeChecker {
     /// The type each block `result` can exit yields so far, innermost last. None until a `result` exits it.
     /// Pushed and popped exactly where the compiler pushes its `block_stack`, so `result!...` depths line up.
     block_stack: Vec<Option<ResolvedType>>,
-    fn_types: HashMap<String, FnType>, //TODO: hacky
+    block_exits: u32,
 }
+
+/*
+
+{
+
+    if <condition> {
+        result!
+    } - this block ends with value 1 else {
+        if <condition> {
+            result!!
+        } - this block ends with value 2 else {
+            result!!
+        } - this block ends with value 2
+    } - this block ends with value 1
+
+}
+
+
+*/
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -95,95 +93,11 @@ pub struct TypeChecker {
 // Impls
 // -----------------------------------------------------------------------------
 
-impl From<ResolvedTypeEnum> for ResolvedType {
-    fn from(value: ResolvedTypeEnum) -> Self {
-        Self { base_ty: value, ptr_levels: 0, is_lvalue: false }
-    }
-}
-
-impl From<ParsedTypeEnum> for ResolvedTypeEnum {
-    fn from(value: ParsedTypeEnum) -> Self {
-        match value {
-            ParsedTypeEnum::Integer => Self::Integer,
-            ParsedTypeEnum::Double => Self::Double,
-            ParsedTypeEnum::Boolean => Self::Boolean,
-            ParsedTypeEnum::Char => Self::Char,
-            ParsedTypeEnum::Void => Self::Void,
-        }
-    }
-}
-
-impl From<ParsedType> for ResolvedType {
-    fn from(value: ParsedType) -> Self {
-        Self {
-            base_ty: value.parsed_type.inner.into(),
-            ptr_levels: value.pointer_levels,
-            is_lvalue: false,
-        }
-    }
-}
-
-impl ResolvedType {
-    /// The type of a computed or copied value, which has no address to assign to.
-    fn as_rvalue(self) -> Self {
-        Self { is_lvalue: false, ..self }
-    }
-}
-
-impl PartialEq for ResolvedType {
-    fn eq(&self, other: &Self) -> bool {
-        self.base_ty == other.base_ty && self.ptr_levels == other.ptr_levels
-    }
-}
-impl Eq for ResolvedType {}
-
-fn at(span: &SimpleSpan<Position>) -> &Position {
-    &span.start
-}
-
 impl TypeChecker {
     pub fn check(program: &mut Program) {
         // the bottom entry is the function body; nothing reads its type yet
-        let mut checker = Self { block_stack: vec![None], fn_types: HashMap::new() };
-        checker.fn_types.insert(
-            "putchar".to_string(),
-            FnType {
-                ret_type: ResolvedType {
-                    base_ty: ResolvedTypeEnum::Void,
-                    ptr_levels: 0,
-                    is_lvalue: false,
-                },
-                arg_types: vec![ResolvedTypeEnum::Char.into()],
-            },
-        );
+        let mut checker = Self { block_stack: vec![None], block_exits: 0 };
         checker.check_program(program);
-    }
-
-    /// Runs `check` inside a new block that `result` can exit, and returns that block's type.
-    fn block(&mut self, check: impl FnOnce(&mut Self)) -> ResolvedType {
-        self.block_stack.push(None);
-        check(self);
-        self.block_stack
-            .pop()
-            .expect("pushed above")
-            .unwrap_or(ResolvedTypeEnum::Void.into())
-    }
-
-    fn expect(
-        found: ResolvedType,
-        expected: ResolvedType,
-        span: &SimpleSpan<Position>,
-        what: &str,
-    ) {
-        if found != expected {
-            panic!("{}: {what} must be {expected:?}, found {found:?}", at(span));
-        }
-    }
-
-    fn expect_value(found: ResolvedType, span: &SimpleSpan<Position>, what: &str) {
-        if found.base_ty == ResolvedTypeEnum::Void {
-            panic!("{}: {what} must have a value, found Void", at(span));
-        }
     }
 
     fn check_program(&mut self, program: &mut Program) {
@@ -199,20 +113,11 @@ impl TypeChecker {
     }
 
     fn check_fn_item(&mut self, fn_item: &mut FnItem) {
-        let mut arg_types = Vec::new();
-
-        for (_, _, arg_type) in &fn_item.args {
-            arg_types.push(arg_type.inner.into());
-        }
-
         let ret_type = fn_item.ret_ty.inner.into();
-
-        self.fn_types
-            .insert(fn_item.name.to_string(), FnType { ret_type, arg_types });
         let block_type = self.check_block(&mut fn_item.body);
 
         if block_type != ret_type {
-            panic!("AhhH!!");
+            panic!("AhhH!! {:?} {:?}", block_type, ret_type);
         }
     }
 
@@ -221,27 +126,25 @@ impl TypeChecker {
             Statement::Declaration(declaration) => self.check_declaration(&mut declaration.inner),
             Statement::Result(result) => {
                 let depth = result.inner.depth;
+
+                if self.block_exits == 0 {
+                    self.block_exits = depth as u32 + 1;
+                }
+
                 let expr = &mut result.inner.expr;
-                let ty = self.check_expr(expr).as_rvalue();
-                Self::expect_value(ty, &expr.span, "a result");
+                let ty = self.check_expr(expr);
 
                 let index = self
                     .block_stack
                     .len()
                     .checked_sub(depth + 1)
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{}: result{} has no block to exit",
-                            at(&result.span),
-                            "!".repeat(depth)
-                        )
-                    });
+                    .unwrap_or_else(|| panic!("result{} has no block to exit", "!".repeat(depth)));
+
                 match self.block_stack[index] {
                     None => self.block_stack[index] = Some(ty),
                     Some(earlier) if earlier != ty => {
                         panic!(
-                            "{}: this result yields {ty:?}, but an earlier result for the same block yields {earlier:?}",
-                            at(&expr.span)
+                            "this result yields {ty:?}, but an earlier result for the same block yields {earlier:?}",
                         )
                     }
                     Some(_) => {}
@@ -255,18 +158,20 @@ impl TypeChecker {
     }
 
     fn check_declaration(&mut self, declaration: &mut DeclarationStatement) {
-        let declared = declaration
+        let declared: ResolvedType = declaration
             .declaration_type
             .inner
             .into();
+
         if let Some(expr) = &mut declaration.expr {
             let ty = self.check_expr(expr);
-            Self::expect(
-                ty,
-                declared,
-                &expr.span,
-                &format!("the initializer of `{}`", declaration.identifier.inner),
-            );
+
+            if declared != ty {
+                panic!(
+                    "Declaration type {:?} is not the same as initialization type {:?}",
+                    declared, ty
+                );
+            }
         }
     }
 
@@ -277,10 +182,7 @@ impl TypeChecker {
             Expr::Unary(unary) => self.check_unary(&mut unary.inner),
             Expr::Primary(primary) => match &mut primary.inner {
                 PrimaryExpr::Literal(literal) => Self::check_literal(&mut literal.inner, false),
-                PrimaryExpr::Var(var) => {
-                    println!("Resolved {:?} to {:?}", var.name.inner, var.ty);
-                    var.ty.expect("resolved")
-                }
+                PrimaryExpr::Var(var) => var.ty.expect("resolved"),
                 PrimaryExpr::Parens(expr) => self.check_expr(&mut expr.inner),
                 PrimaryExpr::Call(call) => self.check_call(&mut call.inner),
                 PrimaryExpr::Alloc(alloc) => self.check_alloc(&mut alloc.inner),
@@ -298,16 +200,14 @@ impl TypeChecker {
             panic!("Assignment to non-lvalue");
         }
 
-        let ty = self
-            .check_expr(&mut assignment.expr)
-            .as_rvalue();
+        let ty = self.check_expr(&mut assignment.expr);
 
-        Self::expect(
-            ty,
-            assignee,
-            &assignment.expr.span,
-            &format!("idk you figure it out"),
-        );
+        if ty != assignee {
+            panic!(
+                "Assignee type {:?} is not the same as assignment type {:?}",
+                assignee, ty
+            );
+        }
 
         assignment.ty = Some(ty);
         ty
@@ -315,19 +215,14 @@ impl TypeChecker {
 
     // mirrors compile_loop: the condition and body both run inside the loop block
     fn check_loop(&mut self, loop_expr: &mut LoopExpr) -> ResolvedType {
-        let ty = self.block(|checker| {
-            if let Some(condition) = &mut loop_expr.condition {
-                let ty = checker.check_expr(condition);
-                Self::expect(
-                    ty,
-                    ResolvedTypeEnum::Boolean.into(),
-                    &condition.span,
-                    "a loop condition",
-                );
+        if let Some(condition) = &mut loop_expr.condition {
+            let ty = self.check_expr(condition);
+
+            if ty != ResolvedTypeEnum::Boolean.into() {
+                panic!("Loop condition must be of type bool, got {:?}", ty);
             }
-            // the body is the loop block itself, not a block of its own
-            checker.check_statements(&mut loop_expr.body.inner);
-        });
+        }
+        let ty = self.check_block(&mut loop_expr.body.inner);
 
         loop_expr.body.inner.ty = Some(ty);
         loop_expr.ty = Some(ty);
@@ -337,46 +232,120 @@ impl TypeChecker {
     // mirrors compile_if: conditions are not exit targets, and every arm stores into the one Choice result,
     // so all arms share a single block_stack entry
     fn check_if(&mut self, if_expr: &mut IfExpr) -> ResolvedType {
+        let prev_block_exits = self.block_exits;
+        let mut cond_fnz_exits = 0;
+        let mut min_exits: Option<u32> = None;
+
+        let mut ty = None;
+
         for branch in &mut if_expr.branches {
-            let ty = self.check_expr(&mut branch.condition);
-            Self::expect(
-                ty,
-                ResolvedTypeEnum::Boolean.into(),
-                &branch.condition.span,
-                "an if condition",
+            println!("if condition {:?}", branch.condition.span);
+            self.block_exits = 0;
+            let condition_ty = self.check_expr(&mut branch.condition);
+            let condition_exits = self.block_exits;
+            println!(
+                "if condition {:?} exits {:?}",
+                branch.condition.span, condition_exits
             );
+
+            if condition_ty != ResolvedTypeEnum::Boolean.into() {
+                panic!("If condition must be of type bool, got {:?}", condition_ty);
+            }
+
+            self.block_exits = 0;
+            let block_ty = self.check_block(&mut branch.body.inner);
+            let body_exits = self.block_exits;
+
+            if cond_fnz_exits == 0 {
+                cond_fnz_exits = condition_exits;
+            }
+
+            let branch_fnz_exits = if cond_fnz_exits == 0 {
+                body_exits
+            } else {
+                cond_fnz_exits
+            };
+
+            min_exits = Some(match min_exits {
+                Some(min_exits) => min_exits.min(branch_fnz_exits),
+                None => branch_fnz_exits,
+            });
+
+            if let Some(ty) = ty {
+                if ty != block_ty {
+                    panic!("Mismatched type {:?} and {:?}", ty, block_ty);
+                }
+            } else {
+                ty = Some(block_ty);
+            }
         }
 
-        let ty = self.block(|checker| {
-            for branch in &mut if_expr.branches {
-                checker.check_statements(&mut branch.body.inner);
-            }
-            if let Some(otherwise) = &mut if_expr.otherwise {
-                checker.check_statements(&mut otherwise.inner);
-            }
-        });
-
-        for branch in &mut if_expr.branches {
-            branch.body.inner.ty = Some(ty);
-        }
         if let Some(otherwise) = &mut if_expr.otherwise {
-            otherwise.inner.ty = Some(ty);
+            self.block_exits = 0;
+            let block_ty = self.check_block(&mut otherwise.inner);
+            let body_exits = self.block_exits;
+
+            println!("Else block {:?} exits {:?}", otherwise.span, body_exits);
+
+            let branch_fnz_exits = if cond_fnz_exits == 0 {
+                body_exits
+            } else {
+                cond_fnz_exits
+            };
+
+            min_exits = Some(match min_exits {
+                Some(min_exits) => min_exits.min(branch_fnz_exits),
+                None => branch_fnz_exits,
+            });
+
+            if let Some(ty) = ty {
+                if ty != block_ty {
+                    panic!("Mismatched type {:?} and {:?}", ty, block_ty);
+                }
+            } else {
+                ty = Some(block_ty);
+            }
         }
-        if_expr.ty = Some(ty);
-        ty
+
+        println!("If min exits {:?}", min_exits);
+
+        if prev_block_exits == 0 {
+            self.block_exits = min_exits.unwrap();
+        } else {
+            self.block_exits = prev_block_exits;
+        }
+
+        if_expr.ty = Some(ty.unwrap());
+        ty.unwrap()
     }
 
     fn check_block(&mut self, block: &mut BlockExpr) -> ResolvedType {
-        let ty = self.block(|checker| checker.check_statements(block));
-        block.ty = Some(ty);
-        ty
-    }
+        let backup_block_exits = self.block_exits;
+        self.block_exits = 0;
+        self.block_stack.push(None);
 
-    fn check_statements(&mut self, block: &mut BlockExpr) {
-        block
-            .statements
-            .iter_mut()
-            .for_each(|statement| self.check_statement(&mut statement.inner));
+        for statement in &mut block.statements {
+            self.check_statement(&mut statement.inner);
+        }
+
+        let ty = self
+            .block_stack
+            .pop()
+            .unwrap()
+            .unwrap_or_else(|| ResolvedTypeEnum::Void.into());
+        block.ty = Some(ty);
+
+        if self.block_exits == 0 && ty != ResolvedTypeEnum::Void.into() {
+            panic!("Block is not guaranteed to exit with type {:?}", ty);
+        } else if self.block_exits > 0 {
+            self.block_exits -= 1;
+        }
+
+        if backup_block_exits != 0 {
+            self.block_exits = backup_block_exits;
+        }
+
+        ty
     }
 
     fn check_alloc(&mut self, alloc: &mut AllocExpr) -> ResolvedType {
@@ -387,19 +356,14 @@ impl TypeChecker {
     }
 
     fn check_call(&mut self, call: &mut CallExpr) -> ResolvedType {
-        let fn_type = self
-            .fn_types
-            .get(&call.fn_name.inner)
-            .unwrap()
-            .clone();
         for (i, arg) in call.args.iter_mut().enumerate() {
-            if self.check_expr(arg) != fn_type.arg_types[i] {
+            if self.check_expr(arg) != call.fn_ty.as_ref().unwrap().arg_types[i] {
                 panic!("Call arg mismatch!");
             }
         }
-        call.ty = Some(fn_type.ret_type);
+        call.ty = Some(call.fn_ty.as_ref().unwrap().ret_ty);
 
-        fn_type.ret_type
+        call.fn_ty.as_ref().unwrap().ret_ty
     }
 
     fn check_binary(&mut self, binary: &mut BinaryExpr) -> ResolvedType {
@@ -415,16 +379,10 @@ impl TypeChecker {
         // a[i]: `a` must be a pointer and `i` an int; the result is the element, which can be assigned to
         if operator == BinaryOperator::Index {
             if left.ptr_levels == 0 {
-                panic!(
-                    "{}: only a pointer can be indexed, found {left:?}",
-                    at(&binary.left.span)
-                );
+                panic!("only a pointer can be indexed, found {left:?}",);
             }
             if right != int_ty {
-                panic!(
-                    "{}: an index must be an int, found {right:?}",
-                    at(&binary.right.span)
-                );
+                panic!("an index must be an int, found {right:?}",);
             }
 
             let mut ty = left;
@@ -448,22 +406,15 @@ impl TypeChecker {
 
         if operator == BinaryOperator::Plus && left.ptr_levels > 0 {
             if !allowed.contains(&right) {
-                panic!(
-                    "{}: {operator:?} does not take right {right:?}",
-                    at(&binary.left.span)
-                );
+                panic!("{operator:?} does not take right {right:?}",);
             }
         } else {
             if !allowed.contains(&left) {
-                panic!(
-                    "{}: {operator:?} does not take {left:?}",
-                    at(&binary.left.span)
-                );
+                panic!("{operator:?} does not take {left:?}",);
             }
             if right != left {
                 panic!(
-                    "{}: both sides of {operator:?} must have the same type: left is {left:?}, right is {right:?}",
-                    at(&binary.right.span)
+                    "both sides of {operator:?} must have the same type: left is {left:?}, right is {right:?}",
                 );
             }
         }
@@ -508,10 +459,7 @@ impl TypeChecker {
             deref_ty
         } else if *operator == UnaryOperator::AddressOf {
             if !operand.is_lvalue {
-                panic!(
-                    "{}: can't take the address of a non-lvalue",
-                    at(&unary.expr.span)
-                );
+                panic!("can't take the address of a non-lvalue",);
             }
 
             let mut ptr_ty = operand.as_rvalue();
@@ -528,10 +476,7 @@ impl TypeChecker {
             };
 
             if !allowed.contains(&operand) {
-                panic!(
-                    "{}: {operator:?} does not take {operand:?}",
-                    at(&unary.expr.span)
-                );
+                panic!("{operator:?} does not take {operand:?}",);
             }
 
             let ty = operand.as_rvalue();
@@ -545,10 +490,7 @@ impl TypeChecker {
         let max_int = i64::MAX as u64 + negated as u64;
         let ty = match literal.value.inner {
             Literal::Int(value) if value > max_int => {
-                panic!(
-                    "{}: integer literal is out of range",
-                    at(&literal.value.span)
-                )
+                panic!("integer literal is out of range",)
             }
             Literal::Int(_) => Integer.into(),
             Literal::Double(_) => Double.into(),

@@ -47,6 +47,7 @@ mod statement;
 // Imports
 // -----------------------------------------------------------------------------
 
+pub use crate::compiler::resolver::VarId;
 pub use declaration_statement::DeclarationStatement;
 pub use expr::AllocExpr;
 pub use expr::AssignmentExpr;
@@ -63,7 +64,6 @@ pub use expr::PrimaryExpr;
 pub use expr::UnaryExpr;
 pub use expr::UnaryOperator;
 pub use expr::VarExpr;
-pub use expr::VarId;
 pub use fn_item::FnItem;
 pub use parsed_type::ParsedType;
 pub use parsed_type::ParsedTypeEnum;
@@ -196,7 +196,7 @@ impl Program {
 // -----------------------------------------------------------------------------
 
 #[cfg(test)]
-mod test_utils;
+pub mod test_utils;
 
 #[cfg(test)]
 #[path = "test/test_program.rs"]

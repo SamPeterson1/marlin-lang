@@ -18,8 +18,6 @@
 // Imports
 // -----------------------------------------------------------------------------
 
-use std::fmt::Display;
-
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
 use educe::Educe;
@@ -32,17 +30,14 @@ use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
-use crate::compiler::type_checker::ResolvedType;
+use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::VarId;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
-
-/// A variable's id, unique within the program, given by the resolver.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct VarId(pub u32);
 
 /// AST node for a variable expression.
 #[derive(Clone, Debug, Educe)]
@@ -65,12 +60,6 @@ pub struct VarExpr {
 // -----------------------------------------------------------------------------
 // Impls
 // -----------------------------------------------------------------------------
-
-impl Display for VarId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "var_{}", self.0)
-    }
-}
 
 impl VarExpr {
     /// Parses a use of a variable.

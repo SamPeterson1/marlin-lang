@@ -28,13 +28,13 @@ use rand::rngs::StdRng;
 
 use crate::ast::ParsedType;
 use crate::ast::TokenIter;
-use crate::ast::VarId;
 use crate::ast::expr::Expr;
 #[cfg(test)]
 use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
+use crate::compiler::resolver::VarId;
 use crate::lexer::Position;
 use crate::lexer::Token;
 

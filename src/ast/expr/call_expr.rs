@@ -33,7 +33,8 @@ use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
-use crate::compiler::type_checker::ResolvedType;
+use crate::compiler::resolver::FnType;
+use crate::compiler::resolver::ResolvedType;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -47,6 +48,9 @@ use crate::lexer::Token;
 pub struct CallExpr {
     /// The name of the called function.
     pub fn_name: SimpleSpanned<String, Position>,
+    /// Filled in by the resolver: the type of the function
+    #[educe(PartialEq(method(unfilled)))]
+    pub fn_ty: Option<FnType>,
     /// The argument expressions, in order.
     pub args: Vec<SimpleSpanned<Box<Expr>, Position>>,
     /// Filled in by the type checker: the type of this expression.
@@ -79,7 +83,7 @@ impl CallExpr {
                     .collect()
                     .delimited_by(just(Token::LeftParen), just(Token::RightParen)),
             )
-            .map(|(fn_name, args)| CallExpr { fn_name, args, ty: None })
+            .map(|(fn_name, args)| CallExpr { fn_name, fn_ty: None, args, ty: None })
             .labelled("function call")
     }
 }
@@ -97,6 +101,7 @@ impl CallExpr {
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
         Self {
             fn_name: zero_spanned(rand_identifier(rng)),
+            fn_ty: None,
             args: (0..rng.random_range(0..=Self::MAX_ARGS))
                 .map(|_| zero_spanned(Box::new(Expr::random(rng, depth))))
                 .collect(),
