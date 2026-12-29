@@ -16,7 +16,7 @@ if 1i64 < 2i64 {
 };
 ```
 
-There is no empty statement.
+A `;` on its own is an empty statement, which does nothing.
 
 ## Declarations
 
@@ -27,10 +27,11 @@ followed by `=` and an initializer.
 let i64 count = 0i64;
 let *[]u8 name = "marlin" as *[]u8;
 let f64 total;
+let [10]i32 numbers;
 ```
 
 The initializer must have the declared type. Without one, the variable's value is undefined until it
-is assigned.
+is assigned. There are no array literals, so the elements of an array are assigned one at a time.
 
 ### Scope
 
@@ -51,6 +52,16 @@ let i64 x = 3i64;
 };
 ```
 
+A block is an expression, so it can also compute an initializer while keeping its own variables out of the outer scope:
+
+```
+let i64 area = {
+    let i64 width = 3i64;
+    let i64 height = 4i64;
+    result width * height;
+};
+```
+
 ## `result`
 
 `result` is followed by any number of `!`s and an expression. It evaluates the expression, exits a
@@ -64,7 +75,7 @@ count as blocks:
 - the body of a loop, which exits the loop
 - the body of a function, which returns from the function
 
-More generally, any place in marlin where code is surrounded by braces is considered a block and can be exited by a `result` statement.
+So every pair of braces around statements counts as one block, including those of an `if` that is only there for its condition.
 
 `result` can't exit further than the function body. The `!`s must directly follow `result`, without
 a space: `result !a` is `result` with the expression `!a`.
@@ -80,14 +91,61 @@ loop {
 }
 ```
 
+A `result` has to be the last statement of its block. Not even an empty statement can come after it.
+
 ### Block types
 
-Every `result` that exits the same block must have the same type, which is the type of the block.
-All branches of an `if` count as one block. If no `result` exits a block, its type is `void`.
+Every `result` that exits the same block must have the same type, which is the type of the block. If no `result` exits a block, its type is
+`void`.
 
-The expression must have a value, so it can't be `void`.
+A `result!` belongs to the outer block that it exits, and not to the one that it is in. Here the `if` is `void`, and the
+outer block is an `i64`:
 
-If a block that isn't `void` ends without a `result`, its value is undefined.
+```
+{
+    if n < 0i64 {
+        result! 0i64;
+    };
+    result n;
+}
+```
+
+These rules make sure that anything with a value always gets one:
+
+- A block that is not `void` must have a `result` as its last statement. The body of a loop does not, because it
+  runs again when it reaches its end.
+- All blocks of an `if` must have the same type, and so must the body and the `else` block of a `while`.
+- An `if` or `while` that is not `void` must have an `else`. A `loop` never does.
+
+The compiler only looks at the last statement itself, and not at what is inside of it. This is an error, even though one of the two `result!`s always
+exits the outer block:
+
+```text
+{
+    if a > b {
+        result! a;
+    } else {
+        result! b;
+    };
+}
+```
+
+Give the value of the `if` to the block instead:
+
+```
+{
+    result if a > b {
+        result a;
+    } else {
+        result b;
+    };
+}
+```
+
+### Void results
+
+The expression of a `result` can be `void`, such as a call to a function that returns nothing or an empty block, `{}`. That is how to exit a block that has no
+value, for example to [exit a loop early](expression-primitives.md#exiting-a-loop-early).
 
 ## Expression statements
 

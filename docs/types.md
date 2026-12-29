@@ -25,8 +25,23 @@ A type is the name of a [basic type](#basic-types), after any number of prefixes
 
 No type converts to another without a [cast](expressions.md#casts).
 
-`void` is for the return type of a function that returns nothing.
+`void` is the type of an expression that has no value to give, such as a call to a function that returns nothing.
 
 ## Pointers
 
 `*T` is a pointer to a `T`. Each further `*` adds a level: `**u8` is a pointer to a `*u8`. A pointer is as wide as the addresses of the machine that the program is compiled for.
+
+A pointer to a variable must not be used after the function call that the variable belongs to returns.
+
+## Arrays
+
+`[N]T` is `N` elements of type `T`, one after another. `N` is an integer without a type, as in `[3]i32`, and is part of the
+type, so `[3]i32` and `[4]i32` are different types. `[2][3]i32` is an array of 2 arrays of 3 `i32`s.
+
+An array is a value like any other: assigning it, passing it to a function or returning it copies all of its elements.
+
+## Slices
+
+`[]T` is an array whose length is not part of its type, which lets one function take arrays of any length. It can only be
+used behind a pointer, as `*[]T`, which comes from a [cast](expressions.md#casts) of a pointer to an array. The length is
+not stored anywhere, so a program has to keep track of it itself.

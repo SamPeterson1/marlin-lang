@@ -4,6 +4,7 @@
 
 Whitespace characters (spaces, tabs, newlines and carriage returns) are used to separate tokens that otherwise would be parsed as one. Otherwise, they are ignored. For example, `< <` will be parsed as two less-than operators, while `<<` will be parsed as a single left-shift operator.
 
+There is no syntax for comments.
 
 ## Identifiers
 
@@ -66,7 +67,7 @@ such as `'a'` or `'\n'`. It is another way to write the character's code as a `u
 ## String literals
 
 A string literal is any number of characters between double quotes, such as
-`"Hello, world!\n"`, and has type `*[N]u8`: a pointer to an array of its characters and a terminating `\0`, which `N` counts too. `"abc"` is a `*[4]u8`.
+`"Hello, world!\n"`, and has type `*[N]u8`: a pointer to an array of its characters and a terminating `\0`, which `N` counts too. `"abc"` is a `*[4]u8`. The array can be read but not changed: assigning to it is undefined.
 
 `"` and `\` have to be escaped in a string literal (see [escape sequences](#escape-sequences)), and characters outside of ASCII are not supported.
 
