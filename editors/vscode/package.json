@@ -1,0 +1,35 @@
+{
+  "name": "marlin",
+  "displayName": "Marlin",
+  "description": "Highlighting for the Marlin language",
+  "publisher": "marlin",
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "engines": { "vscode": "^1.82.0" },
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "marlin",
+        "aliases": ["Marlin"],
+        "extensions": [".mar"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "Marlin",
+      "properties": {
+        "marlin.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to marlin-lsp. If empty, the debug build in this repository is used."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[marlin]": { "editor.semanticHighlighting.enabled": true }
+    }
+  },
+  "dependencies": { "vscode-languageclient": "^9.0.1" }
+}

@@ -39,7 +39,7 @@ jobs:
       - name: Check for warnings
         if: ${{ !cancelled() }}
         run: |
-          for target in "marlin-frontend --lib" "marlinc --bin marlinc"; do
+          for target in "marlin-frontend --lib" "marlinc --bin marlinc" "marlin-lsp --bin marlin-lsp"; do
             nix develop --command cargo rustc --locked -p $target -- -D warnings
             nix develop --command cargo rustc --locked -p $target --profile test -- -D warnings
           done

@@ -3,7 +3,7 @@
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
-// The compiler's front end, from source text to MIR.
+// The compiler's front end, from source text to MIR. Shared by marlinc and the language server.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
