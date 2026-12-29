@@ -31,6 +31,7 @@
               pkg-config
 
               gh
+              nodejs            # provides npm, for the VS Code extension
             ];
 
             # REQUIRED: tells llvm-sys exactly which llvm-config to use
