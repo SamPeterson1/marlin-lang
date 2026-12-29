@@ -23,10 +23,24 @@ use lsp_types::SemanticTokenType;
 use marlin_frontend::lexer;
 use marlin_frontend::lexer::Position;
 use marlin_frontend::lexer::Token;
+use strum::VariantArray;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
+
+/// How a token is highlighted. As a number, it is an index into `legend`.
+#[derive(Clone, Copy, VariantArray)]
+enum Highlight {
+    Keyword,
+    Type,
+    Number,
+    String,
+    Function,
+    Parameter,
+    Variable,
+    Operator,
+}
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -36,17 +50,35 @@ use marlin_frontend::lexer::Token;
 // Impls
 // -----------------------------------------------------------------------------
 
-/// Every type of token that `highlight` gives. A semantic token's type is an index into this.
-pub const LEGEND: [SemanticTokenType; 8] = [
-    SemanticTokenType::KEYWORD,
-    SemanticTokenType::TYPE,
-    SemanticTokenType::NUMBER,
-    SemanticTokenType::STRING,
-    SemanticTokenType::FUNCTION,
-    SemanticTokenType::PARAMETER,
-    SemanticTokenType::VARIABLE,
-    SemanticTokenType::OPERATOR,
-];
+impl From<Highlight> for SemanticTokenType {
+    /// Converts a highlight to its LSP name.
+    ///
+    /// # Arguments
+    /// - `value`: the highlight.
+    fn from(value: Highlight) -> Self {
+        match value {
+            Highlight::Keyword => Self::KEYWORD,
+            Highlight::Type => Self::TYPE,
+            Highlight::Number => Self::NUMBER,
+            Highlight::String => Self::STRING,
+            Highlight::Function => Self::FUNCTION,
+            Highlight::Parameter => Self::PARAMETER,
+            Highlight::Variable => Self::VARIABLE,
+            Highlight::Operator => Self::OPERATOR,
+        }
+    }
+}
+
+/// Lists the LSP name of every highlight, for the editor. A semantic token's type is an index into it.
+///
+/// # Returns
+/// The names, in the order of the variants of `Highlight`.
+pub fn legend() -> Vec<SemanticTokenType> {
+    Highlight::VARIANTS
+        .iter()
+        .map(|highlight| (*highlight).into())
+        .collect()
+}
 
 /// Highlights a source file.
 ///
@@ -72,7 +104,7 @@ pub fn highlight(source: &str) -> Vec<SemanticToken> {
         let next = tokens
             .get(i + 1)
             .map(|(token, _)| token);
-        let Some(token_type) = token_type(token, next) else {
+        let Some(highlight) = highlight_of(token, next) else {
             continue;
         };
         let start = span.start;
@@ -87,10 +119,7 @@ pub fn highlight(source: &str) -> Vec<SemanticToken> {
             delta_start: delta_start as u32,
             // no token spans lines
             length: (span.end.char - start.char) as u32,
-            token_type: LEGEND
-                .iter()
-                .position(|entry| *entry == token_type)
-                .expect("every type is in the legend") as u32,
+            token_type: highlight as u32,
             token_modifiers_bitset: 0,
         });
         previous = start;
@@ -105,8 +134,8 @@ pub fn highlight(source: &str) -> Vec<SemanticToken> {
 /// - `next`: the token after it, if any. It tells apart the kinds of identifier.
 ///
 /// # Returns
-/// The type of the token, or `None` for punctuation, which isn't highlighted.
-fn token_type(token: &Token, next: Option<&Token>) -> Option<SemanticTokenType> {
+/// The token's highlight, or `None` for punctuation, which isn't highlighted.
+fn highlight_of(token: &Token, next: Option<&Token>) -> Option<Highlight> {
     Some(match token {
         Token::And
         | Token::Or
@@ -118,7 +147,7 @@ fn token_type(token: &Token, next: Option<&Token>) -> Option<SemanticTokenType> 
         | Token::Loop
         | Token::As
         | Token::Result(_)
-        | Token::BoolLiteral(_) => SemanticTokenType::KEYWORD,
+        | Token::BoolLiteral(_) => Highlight::Keyword,
 
         Token::Void
         | Token::I8
@@ -129,18 +158,18 @@ fn token_type(token: &Token, next: Option<&Token>) -> Option<SemanticTokenType> 
         | Token::U64
         | Token::F32
         | Token::F64
-        | Token::Bool => SemanticTokenType::TYPE,
+        | Token::Bool => Highlight::Type,
 
-        Token::IntLiteral(_) | Token::FloatLiteral(_) => SemanticTokenType::NUMBER,
+        Token::IntLiteral(_) | Token::FloatLiteral(_) => Highlight::Number,
 
-        Token::StringLiteral(_) => SemanticTokenType::STRING,
+        Token::StringLiteral(_) => Highlight::String,
 
         Token::Identifier(_) => match next {
             // functions are only ever defined or called by name
-            Some(Token::LeftParen) => SemanticTokenType::FUNCTION,
+            Some(Token::LeftParen) => Highlight::Function,
             // only a parameter's declaration has a colon
-            Some(Token::Colon) => SemanticTokenType::PARAMETER,
-            _ => SemanticTokenType::VARIABLE,
+            Some(Token::Colon) => Highlight::Parameter,
+            _ => Highlight::Variable,
         },
 
         Token::Percentage
@@ -162,7 +191,7 @@ fn token_type(token: &Token, next: Option<&Token>) -> Option<SemanticTokenType> 
         | Token::Tilda
         | Token::Bar
         | Token::LeftShift
-        | Token::RightShift => SemanticTokenType::OPERATOR,
+        | Token::RightShift => Highlight::Operator,
 
         Token::Semicolon
         | Token::Colon

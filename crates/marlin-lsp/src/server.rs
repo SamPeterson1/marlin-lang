@@ -105,7 +105,7 @@ fn capabilities() -> ServerCapabilities {
         semantic_tokens_provider: Some(
             SemanticTokensOptions {
                 legend: SemanticTokensLegend {
-                    token_types: semantic_tokens::LEGEND.to_vec(),
+                    token_types: semantic_tokens::legend(),
                     token_modifiers: vec![],
                 },
                 full: Some(SemanticTokensFullOptions::Bool(true)),

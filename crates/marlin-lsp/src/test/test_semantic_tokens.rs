@@ -18,8 +18,8 @@
 // Imports
 // -----------------------------------------------------------------------------
 
-use crate::semantic_tokens::LEGEND;
 use crate::semantic_tokens::highlight;
+use crate::semantic_tokens::legend;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -41,6 +41,7 @@ use crate::semantic_tokens::highlight;
 /// # Returns
 /// Each highlighted token, as `text@type`.
 fn labelled(source: &str) -> Vec<String> {
+    let legend = legend();
     let lines: Vec<&str> = source.split('\n').collect();
     let (mut line, mut column) = (0, 0);
     highlight(source)
@@ -52,7 +53,7 @@ fn labelled(source: &str) -> Vec<String> {
             line += token.delta_line as usize;
             column += token.delta_start as usize;
             let text = &lines[line][column..column + token.length as usize];
-            format!("{text}@{}", LEGEND[token.token_type as usize].as_str())
+            format!("{text}@{}", legend[token.token_type as usize].as_str())
         })
         .collect()
 }
