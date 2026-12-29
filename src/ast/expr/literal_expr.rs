@@ -37,7 +37,6 @@ use crate::ast::TokenIter;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
-use crate::compiler::resolver::ResolvedType;
 use crate::compiler::resolver::Ty;
 use crate::lexer::FloatSuffix;
 use crate::lexer::IntSuffix;

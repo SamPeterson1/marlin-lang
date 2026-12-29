@@ -43,7 +43,6 @@ mod var_id {
 
 pub use var_id::VarId;
 
-use std::cell::Ref;
 use std::cell::RefCell;
 use std::cell::RefMut;
 use std::collections::HashMap;
