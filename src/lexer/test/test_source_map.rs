@@ -40,7 +40,7 @@ fn test_empty_source() {
     let source = "";
     let map = SourceMap::new(source);
 
-    assert_eq!(map.position(0), Position::new(0, 0))
+    assert_eq!(map.position(0), Position { line: 0, char: 0 })
 }
 
 #[test]
@@ -48,11 +48,11 @@ fn test_one_line_source() {
     let source = "foobar";
     let map = SourceMap::new(source);
 
-    assert_eq!(map.position(0), Position::new(0, 0));
-    assert_eq!(map.position(1), Position::new(0, 1));
+    assert_eq!(map.position(0), Position { line: 0, char: 0 });
+    assert_eq!(map.position(1), Position { line: 0, char: 1 });
     assert_eq!(
         map.position(source.len() - 1),
-        Position::new(0, source.len() - 1)
+        Position { line: 0, char: source.len() - 1 }
     );
 }
 
@@ -68,20 +68,20 @@ fn test_multi_line_source() {
     let source = line1 + line2 + line3;
     let map = SourceMap::new(&source);
 
-    assert_eq!(map.position(0), Position::new(0, 0));
-    assert_eq!(map.position(line2_start), Position::new(1, 0));
+    assert_eq!(map.position(0), Position { line: 0, char: 0 });
+    assert_eq!(map.position(line2_start), Position { line: 1, char: 0 });
     assert_eq!(
         map.position(line2_start + line2.len() - 1),
-        Position::new(1, line2.len() - 1)
+        Position { line: 1, char: line2.len() - 1 }
     );
-    assert_eq!(map.position(line2_start + 2), Position::new(1, 2));
+    assert_eq!(map.position(line2_start + 2), Position { line: 1, char: 2 });
 
-    assert_eq!(map.position(line3_start), Position::new(2, 0));
+    assert_eq!(map.position(line3_start), Position { line: 2, char: 0 });
     assert_eq!(
         map.position(line3_start + line3.len() - 1),
-        Position::new(2, line3.len() - 1)
+        Position { line: 2, char: line3.len() - 1 }
     );
-    assert_eq!(map.position(line3_start + 4), Position::new(2, 4));
+    assert_eq!(map.position(line3_start + 4), Position { line: 2, char: 4 });
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn test_newline_only() {
     let source = "\n";
     let map = SourceMap::new(source);
 
-    assert_eq!(map.position(0), Position::new(0, 0));
+    assert_eq!(map.position(0), Position { line: 0, char: 0 });
 }
 
 #[test]
@@ -97,11 +97,11 @@ fn test_trailing_newline() {
     let source = "foobar\n";
     let map = SourceMap::new(source);
 
-    assert_eq!(map.position(0), Position::new(0, 0));
-    assert_eq!(map.position(3), Position::new(0, 3));
+    assert_eq!(map.position(0), Position { line: 0, char: 0 });
+    assert_eq!(map.position(3), Position { line: 0, char: 3 });
     assert_eq!(
         map.position(source.len() - 1),
-        Position::new(0, source.len() - 1)
+        Position { line: 0, char: source.len() - 1 }
     );
 }
 
@@ -111,14 +111,14 @@ fn test_non_ascii_source() {
     let source = "é🦀a\nb";
     let map = SourceMap::new(source);
 
-    assert_eq!(map.position(0), Position::new(0, 0));
-    assert_eq!(map.position(2), Position::new(0, 1));
+    assert_eq!(map.position(0), Position { line: 0, char: 0 });
+    assert_eq!(map.position(2), Position { line: 0, char: 1 });
     // the last byte of a character is still in its column
-    assert_eq!(map.position(5), Position::new(0, 1));
-    assert_eq!(map.position(6), Position::new(0, 3));
-    assert_eq!(map.position(8), Position::new(1, 0));
+    assert_eq!(map.position(5), Position { line: 0, char: 1 });
+    assert_eq!(map.position(6), Position { line: 0, char: 3 });
+    assert_eq!(map.position(8), Position { line: 1, char: 0 });
     // the end of the source is a position too
-    assert_eq!(map.position(9), Position::new(1, 1));
+    assert_eq!(map.position(9), Position { line: 1, char: 1 });
 }
 
 // -----------------------------------------------------------------------------

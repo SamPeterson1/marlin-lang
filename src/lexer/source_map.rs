@@ -59,10 +59,10 @@ impl<'src> SourceMap<'src> {
     /// Converts a byte offset in the source to a position.
     ///
     /// # Arguments
-    /// - `index`: the byte offset.
+    /// - `index`: the byte offset, which is how logos gives the bounds of a token.
     ///
     /// # Returns
-    /// The line and column, both from 0. The column counts UTF-16 code units, as LSP does.
+    /// The position of the byte offset in the source.
     pub fn position(&self, index: usize) -> Position {
         let line_idx = self
             .line_starts
@@ -75,7 +75,7 @@ impl<'src> SourceMap<'src> {
             .map(|(_, char)| char.len_utf16())
             .sum();
 
-        Position::new(line_idx, char_idx)
+        Position { line: line_idx, char: char_idx }
     }
 }
 

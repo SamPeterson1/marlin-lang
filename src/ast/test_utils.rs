@@ -70,8 +70,8 @@ const IDENTIFIER_LENGTH: usize = 6;
 /// - `end`: the column of its last character, from 1.
 pub fn at<T>(inner: T, start: usize, end: usize) -> SimpleSpanned<T, Position> {
     let span = SimpleSpan {
-        start: Position::new(0, start - 1),
-        end: Position::new(0, end),
+        start: Position { line: 0, char: start - 1 },
+        end: Position { line: 0, char: end },
         context: (),
     };
     Spanned { inner, span }

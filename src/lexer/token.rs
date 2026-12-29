@@ -35,7 +35,7 @@ use strum::VariantArray;
 // Types
 // -----------------------------------------------------------------------------
 
-/// A place in the source, counted the way LSP does. It is displayed counting from 1, as editors do.
+/// The location of a single UTF-16 code unit in the source code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Position {
     /// The line number, starting from 0.
@@ -260,19 +260,15 @@ pub const ZERO_SPAN: SimpleSpan<Position> = SimpleSpan {
 };
 
 impl fmt::Display for Position {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}:{}", self.line + 1, self.char + 1)
-    }
-}
-
-impl Position {
-    /// Makes a position.
+    /// Writes the position as `line:column`, both counting from 1 as editors do.
     ///
     /// # Arguments
-    /// - `line`: the line number, starting from 0.
-    /// - `char`: the column in UTF-16 code units, starting from 0.
-    pub fn new(line: usize, char: usize) -> Position {
-        Position { line, char }
+    /// - `f`: the formatter to write to.
+    ///
+    /// # Returns
+    /// `Err` if writing fails.
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}:{}", self.line + 1, self.char + 1)
     }
 }
 

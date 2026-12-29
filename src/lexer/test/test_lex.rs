@@ -64,24 +64,24 @@ fn test_lex() {
             (
                 Token::Identifier("before".to_string()),
                 SimpleSpan {
-                    start: Position::new(0, 0),
-                    end: Position::new(0, 6),
+                    start: Position { line: 0, char: 0 },
+                    end: Position { line: 0, char: 6 },
                     context: (),
                 }
             ),
             (
                 Token::Identifier("after".to_string()),
                 SimpleSpan {
-                    start: Position::new(0, 7),
-                    end: Position::new(0, line1.len() - 1),
+                    start: Position { line: 0, char: 7 },
+                    end: Position { line: 0, char: line1.len() - 1 },
                     context: (),
                 }
             ),
             (
                 Token::Identifier("newline".to_string()),
                 SimpleSpan {
-                    start: Position::new(1, 0),
-                    end: Position::new(1, 7),
+                    start: Position { line: 1, char: 0 },
+                    end: Position { line: 1, char: 7 },
                     context: (),
                 }
             )

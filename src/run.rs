@@ -55,8 +55,8 @@ pub fn run_files(files: String, vx: bool) {
         .parse(IterInput::new(
             tokens.iter().cloned(),
             SimpleSpan {
-                start: Position::new(0, 0),
-                end: Position::new(0, 0),
+                start: Position { line: 0, char: 0 },
+                end: Position { line: 0, char: 0 },
                 context: (),
             },
         ))

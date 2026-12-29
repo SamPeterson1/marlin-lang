@@ -540,7 +540,7 @@ fn test_display() {
         assert_eq!(token.to_string(), expected);
     }
 
-    assert_eq!(Position::new(2, 13).to_string(), "3:14");
+    assert_eq!(Position { line: 2, char: 13 }.to_string(), "3:14");
 }
 
 #[test]
