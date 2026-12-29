@@ -3,7 +3,7 @@
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
-// Everything after parsing: name resolution, type checking and code generation.
+// Command-line entry point.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -14,31 +14,27 @@
 // Modules
 // -----------------------------------------------------------------------------
 
-pub mod compiler;
-mod mir;
-pub mod mir_compiler;
-pub mod resolver;
-pub mod type_checker;
+mod mir_compiler;
+//mod codegen;
 mod vx_asm;
-pub mod vx_compiler;
+//mod diagnostic;
+mod vx_compiler;
+//mod logger;
+//mod parser;
+//mod resolver;
+mod run;
+//mod type_checker;
 
 // -----------------------------------------------------------------------------
 // Imports
 // -----------------------------------------------------------------------------
 
-use crate::compiler::mir::MirContext;
-use crate::compiler::resolver::TypeArena;
+use std::env;
+use std::process;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
-
-/// What each stage of the compiler shares: where its types and its MIR are stored.
-#[derive(Clone, Copy)]
-pub struct CompilerContext<'ctx> {
-    pub type_arena: &'ctx TypeArena,
-    pub mir_context: &'ctx MirContext,
-}
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -48,19 +44,20 @@ pub struct CompilerContext<'ctx> {
 // Impls
 // -----------------------------------------------------------------------------
 
-impl CompilerContext<'static> {
-    /// Makes a context with nothing in it yet, whose memory is never freed.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// let ctx = CompilerContext::leak();
-    /// Resolver::resolve(&mut program, ctx);
-    /// ```
-    pub fn leak() -> Self {
-        Self {
-            type_arena: Box::leak(Box::new(TypeArena::new())),
-            mir_context: Box::leak(Box::new(MirContext::new())),
-        }
+fn main() {
+    let mut args: Vec<String> = env::args().collect();
+    args.remove(0);
+
+    let vx = args.iter().any(|arg| arg == "--vx");
+    args.retain(|arg| arg != "--vx");
+
+    let len = args.len();
+
+    if len != 1 {
+        println!("Usage: marlinc [--vx] [script]");
+        process::exit(1);
+    } else {
+        run::run_files(args[0].clone(), vx);
     }
 }
 

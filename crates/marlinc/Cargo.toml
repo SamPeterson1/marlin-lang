@@ -1,0 +1,9 @@
+[package]
+name = "marlinc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chumsky.workspace = true
+inkwell = { version = "0.7.1", features = ["llvm18-1"] }
+marlin-frontend.workspace = true

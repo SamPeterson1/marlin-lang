@@ -35,20 +35,19 @@ use inkwell::types::BasicTypeEnum;
 use inkwell::values::BasicValueEnum;
 use inkwell::values::FunctionValue;
 use inkwell::values::PointerValue;
-
-use crate::ast::BasicType;
-use crate::ast::Literal;
-use crate::compiler::mir::BinaryOperator;
-use crate::compiler::mir::BlockTerminator;
-use crate::compiler::mir::Instruction;
-use crate::compiler::mir::MirBlockId;
-use crate::compiler::mir::MirContext;
-use crate::compiler::mir::MirFunction;
-use crate::compiler::mir::MirLValueId;
-use crate::compiler::mir::MirRValueId;
-use crate::compiler::mir::UnaryOperator;
-use crate::compiler::resolver::ResolvedType;
-use crate::compiler::resolver::Ty;
+use marlin_frontend::ast::BasicType;
+use marlin_frontend::ast::Literal;
+use marlin_frontend::compiler::mir::BinaryOperator;
+use marlin_frontend::compiler::mir::BlockTerminator;
+use marlin_frontend::compiler::mir::Instruction;
+use marlin_frontend::compiler::mir::MirBlockId;
+use marlin_frontend::compiler::mir::MirContext;
+use marlin_frontend::compiler::mir::MirFunction;
+use marlin_frontend::compiler::mir::MirLValueId;
+use marlin_frontend::compiler::mir::MirRValueId;
+use marlin_frontend::compiler::mir::UnaryOperator;
+use marlin_frontend::compiler::resolver::ResolvedType;
+use marlin_frontend::compiler::resolver::Ty;
 
 // -----------------------------------------------------------------------------
 // Types

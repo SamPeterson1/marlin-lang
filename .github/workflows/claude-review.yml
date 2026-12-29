@@ -42,7 +42,7 @@ jobs:
             Review this pull request. The PR branch is checked out in the working directory.
 
             Marlin is a small compiled language; its compiler, `marlinc`, is written in Rust
-            (lexer, AST/parser and an LLVM backend under `src/`), with docs as an mdBook in `docs/`.
+            (under `crates/`: a front end up to MIR, and the LLVM and VX backends), with docs as an mdBook in `docs/`.
             Formatting, warnings and tests are already checked by CI, so don't comment on those.
 
             Focus on:

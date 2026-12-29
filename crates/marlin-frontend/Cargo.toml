@@ -1,0 +1,15 @@
+[package]
+name = "marlin-frontend"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chumsky.workspace = true
+educe = { version = "0.8.2", default-features = false, features = ["PartialEq"] }
+logos = "0.16.1"
+ordered-float = "5.3.0"
+typed-arena = "2.0.2"
+
+[dev-dependencies]
+rand = "0.10.5"
+strum = { version = "0.28.0", features = ["derive"] }
