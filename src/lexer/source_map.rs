@@ -59,10 +59,10 @@ impl<'src> SourceMap<'src> {
     /// Converts a byte offset in the source to a position.
     ///
     /// # Arguments
-    /// - `index`: the byte offset.
+    /// - `index`: the byte offset, which is how logos gives the bounds of a token.
     ///
     /// # Returns
-    /// The line and column, both from 1. The column counts characters, not bytes.
+    /// The position of the byte offset in the source.
     pub fn position(&self, index: usize) -> Position {
         let line_idx = self
             .line_starts
@@ -71,11 +71,11 @@ impl<'src> SourceMap<'src> {
         let line_start = self.line_starts[line_idx];
         let char_idx = self.source[line_start..]
             .char_indices()
-            .skip(1)
-            .take_while(|(i, _)| line_start + i <= index)
-            .count();
+            .take_while(|(i, char)| line_start + i + char.len_utf8() <= index)
+            .map(|(_, char)| char.len_utf16())
+            .sum();
 
-        Position::new(line_idx + 1, char_idx + 1)
+        Position { line: line_idx, char: char_idx }
     }
 }
 

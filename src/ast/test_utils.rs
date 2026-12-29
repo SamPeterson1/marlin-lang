@@ -66,12 +66,12 @@ const IDENTIFIER_LENGTH: usize = 6;
 ///
 /// # Arguments
 /// - `inner`: the value.
-/// - `start`: the column of its first character.
-/// - `end`: the column of its last character.
+/// - `start`: the column of its first character, from 1.
+/// - `end`: the column of its last character, from 1.
 pub fn at<T>(inner: T, start: usize, end: usize) -> SimpleSpanned<T, Position> {
     let span = SimpleSpan {
-        start: Position::new(1, start),
-        end: Position::new(1, end),
+        start: Position { line: 0, char: start - 1 },
+        end: Position { line: 0, char: end },
         context: (),
     };
     Spanned { inner, span }
@@ -112,9 +112,8 @@ pub fn parse_tokens<O>(
     parser: impl Parser<'static, Tokens, O, extra::Err<ParseError>>,
     tokens: Vec<(Token, SimpleSpan<Position>)>,
 ) -> Result<O, Vec<ParseError>> {
-    let end_of_input = at((), 0, 0).span;
     parser
-        .parse(IterInput::new(tokens.into_iter(), end_of_input))
+        .parse(IterInput::new(tokens.into_iter(), ZERO_SPAN))
         .into_result()
 }
 

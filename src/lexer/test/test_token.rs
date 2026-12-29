@@ -491,6 +491,16 @@ fn test_invalid_tokens() {
         // unknown escapes
         (r"'\q'", vec![(error(), 0..4)]),
         (r#""a\qb""#, vec![(error(), 0..6)]),
+        // literals can't span lines
+        ("'\n'", vec![(error(), 0..1), (error(), 2..3)]),
+        (
+            "\"a\nb\"",
+            vec![
+                (error(), 0..2),
+                (Ok(Token::Identifier("b".to_string())), 3..4),
+                (error(), 4..5),
+            ],
+        ),
         // unterminated literals
         ("'a", vec![(error(), 0..2)]),
         (r"'\", vec![(error(), 0..2)]),
@@ -530,7 +540,7 @@ fn test_display() {
         assert_eq!(token.to_string(), expected);
     }
 
-    assert_eq!(Position::new(3, 14).to_string(), "3:14");
+    assert_eq!(Position { line: 2, char: 13 }.to_string(), "3:14");
 }
 
 #[test]

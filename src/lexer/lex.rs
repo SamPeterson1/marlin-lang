@@ -37,13 +37,16 @@ use crate::lexer::token::Token;
 // Impls
 // -----------------------------------------------------------------------------
 
-/// Turns source text into tokens. Invalid tokens are printed and left out.
+/// Turns source text into tokens.
 ///
 /// # Arguments
 /// - `source`: the whole source.
 ///
 /// # Returns
-/// Each token, with the positions of its first and last characters.
+/// Each token, with the positions of its first character and of the end of its last.
+///
+/// # Panics
+/// If the source has an invalid token.
 pub fn lex(source: &str) -> Vec<(Token, SimpleSpan<Position>)> {
     let source_map = SourceMap::new(source);
     Token::lexer(source)
@@ -53,17 +56,14 @@ pub fn lex(source: &str) -> Vec<(Token, SimpleSpan<Position>)> {
                 token,
                 SimpleSpan {
                     start: source_map.position(span.start),
-                    end: source_map.position(span.end - 1),
+                    end: source_map.position(span.end),
                     context: (),
                 },
             )
         })
-        .filter_map(|(maybe_token, position)| match maybe_token {
-            Ok(token) => Some((token, position)),
-            Err(err) => {
-                println!("err: {:?}, position: {position}", err);
-                None
-            }
+        .map(|(maybe_token, position)| match maybe_token {
+            Ok(token) => (token, position),
+            Err(err) => panic!("err: {:?}, position: {position}", err),
         })
         .collect()
 }
