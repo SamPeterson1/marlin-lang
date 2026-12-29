@@ -20,9 +20,6 @@
 
 use std::collections::HashMap;
 
-use slog::Value;
-use vec1::Vec1;
-
 use crate::ast::AssignmentExpr;
 use crate::ast::BasicType;
 use crate::ast::BinaryExpr;
@@ -51,17 +48,12 @@ use crate::compiler::CompilerContext;
 use crate::compiler::mir;
 use crate::compiler::mir::BlockTerminator;
 use crate::compiler::mir::BranchInstruction;
-use crate::compiler::mir::CallInstruction;
-use crate::compiler::mir::Instruction;
 use crate::compiler::mir::JumpInstruction;
 use crate::compiler::mir::MirBlockBuilder;
 use crate::compiler::mir::MirBlockId;
-use crate::compiler::mir::MirContext;
-use crate::compiler::mir::MirFunction;
 use crate::compiler::mir::MirFunctionBuilder;
 use crate::compiler::mir::MirLValueId;
 use crate::compiler::mir::MirRValueId;
-use crate::compiler::mir::MirValue;
 use crate::compiler::resolver::Ty;
 use crate::compiler::resolver::TypeArena;
 
@@ -105,8 +97,6 @@ trait ValueCategory {
 
     fn from_rvalue(value: MirRValueId) -> Self::MirValue;
 
-    fn to_rvalue(builder: &mut BlockBuilder, value: Self::MirValue) -> MirRValueId;
-
     fn block_slot_type(ty: Ty, arena: &TypeArena) -> Ty;
 
     fn block_result(builder: &mut BlockBuilder, rvalue: MirRValueId) -> Self::MirValue;
@@ -124,12 +114,8 @@ impl ValueCategory for LValue {
         lvalue
     }
 
-    fn from_rvalue(value: MirRValueId) -> MirLValueId {
+    fn from_rvalue(_value: MirRValueId) -> MirLValueId {
         unreachable!("the type checker only allows lvalues here")
-    }
-
-    fn to_rvalue(builder: &mut BlockBuilder, value: MirLValueId) -> MirRValueId {
-        builder.build_load(value)
     }
 
     fn block_slot_type(ty: Ty, arena: &TypeArena) -> Ty {
@@ -153,11 +139,7 @@ impl ValueCategory for RValue {
         value
     }
 
-    fn to_rvalue(builder: &mut BlockBuilder, value: MirRValueId) -> MirRValueId {
-        value
-    }
-
-    fn block_slot_type(ty: Ty, arena: &TypeArena) -> Ty {
+    fn block_slot_type(ty: Ty, _arena: &TypeArena) -> Ty {
         ty
     }
 

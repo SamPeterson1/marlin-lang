@@ -19,10 +19,6 @@
 // -----------------------------------------------------------------------------
 
 use core::panic;
-use std::any::Any;
-use std::collections::HashMap;
-
-use chumsky::span::SimpleSpan;
 
 use crate::ast::AssignmentExpr;
 use crate::ast::BasicType;
@@ -39,7 +35,6 @@ use crate::ast::IndexExpr;
 use crate::ast::Literal;
 use crate::ast::LiteralExpr;
 use crate::ast::LoopExpr;
-use crate::ast::ParsedType;
 use crate::ast::PrimaryExpr;
 use crate::ast::Program;
 use crate::ast::ProgramItem;
@@ -49,10 +44,8 @@ use crate::ast::UnaryOperator;
 use crate::compiler::CompilerContext;
 use crate::compiler::resolver::ResolvedType;
 use crate::compiler::resolver::Ty;
-use crate::compiler::vx_asm::Op;
 use crate::lexer::FloatSuffix;
 use crate::lexer::IntSuffix;
-use crate::lexer::Position;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -165,9 +158,7 @@ impl<'ctx> TypeChecker<'ctx> {
 
     fn check_expr(&mut self, expr: &mut Expr, require_lvalue: bool) -> Ty {
         match expr {
-            Expr::Assignment(assignment) => {
-                self.check_assignment(&mut assignment.inner, require_lvalue)
-            }
+            Expr::Assignment(assignment) => self.check_assignment(&mut assignment.inner),
             Expr::Binary(binary) => {
                 if require_lvalue {
                     panic!("Binary expression cannot be an lvalue");
@@ -269,7 +260,8 @@ impl<'ctx> TypeChecker<'ctx> {
         element_ty
     }
 
-    fn check_assignment(&mut self, assignment: &mut AssignmentExpr, require_lvalue: bool) -> Ty {
+    // an assignment is always an lvalue, so unlike the others this doesn't need to know if one is required
+    fn check_assignment(&mut self, assignment: &mut AssignmentExpr) -> Ty {
         let assignee = self.check_expr(&mut assignment.assignee, true);
 
         let ty = self.check_expr(&mut assignment.expr, false);

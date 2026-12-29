@@ -32,7 +32,6 @@ use inkwell::module::Linkage;
 use inkwell::module::Module;
 use inkwell::types::BasicType as _;
 use inkwell::types::BasicTypeEnum;
-use inkwell::values::BasicValue as _;
 use inkwell::values::BasicValueEnum;
 use inkwell::values::FunctionValue;
 use inkwell::values::PointerValue;
