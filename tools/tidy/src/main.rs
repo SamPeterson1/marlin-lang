@@ -81,8 +81,11 @@ const AUTHOR: &str = "Sam Peterson";
 const LICENSE: &str = "Licensed under the GNU General Public License v3.0; see LICENSE.";
 const DESCRIPTION: &str = "// Description:\n";
 const NO_DESCRIPTION: &str = "// TODO: briefly describe this file.\n";
-/// The packages to format, and where their builds go.
-const PACKAGES: [(&str, &str); 2] = [("", "target"), ("tools/tidy", "target/tidy")];
+/// The packages and workspaces to format, where their sources are, and where their builds go.
+const PACKAGES: [(&str, &str, &str); 2] = [
+    ("", "crates", "target"),
+    ("tools/tidy", "src", "target/tidy"),
+];
 const EDITION: &str = "2024";
 const WIDTH: usize = 80;
 
@@ -366,10 +369,10 @@ fn run(root: &Path, mode: Option<&str>) -> Result<bool, String> {
     };
 
     let mut ok = true;
-    for (package, target_dir) in PACKAGES {
+    for (package, source_dir, target_dir) in PACKAGES {
         let package = root.join(package);
         let mut files = vec![];
-        rust_files(&package.join("src"), &mut files)
+        rust_files(&package.join(source_dir), &mut files)
             .map_err(|err| format!("{}: {err}", package.display()))?;
         files.sort();
         let mut failed = BTreeSet::new();

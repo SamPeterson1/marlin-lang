@@ -21,7 +21,7 @@ run a program:
 ```sh
 nix develop
 mkdir -p build
-cargo run -- hello_world.mar
+cargo run -p marlinc -- hello_world.mar
 ./build/output
 ```
 

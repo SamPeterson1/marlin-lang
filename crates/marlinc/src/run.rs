@@ -24,15 +24,15 @@ use chumsky::Parser;
 use chumsky::input::IterInput;
 use chumsky::span::SimpleSpan;
 use inkwell::context::Context;
+use marlin_frontend::compiler::CompilerContext;
+use marlin_frontend::compiler::compiler::Compiler;
+use marlin_frontend::compiler::resolver::Resolver;
+use marlin_frontend::compiler::type_checker::TypeChecker;
+use marlin_frontend::lexer;
+use marlin_frontend::lexer::Position;
 
-use crate::compiler::CompilerContext;
-use crate::compiler::compiler::Compiler;
-use crate::compiler::mir_compiler::MirCompiler;
-use crate::compiler::resolver::Resolver;
-use crate::compiler::type_checker::TypeChecker;
-use crate::compiler::vx_compiler::VxCompiler;
-use crate::lexer;
-use crate::lexer::Position;
+use crate::mir_compiler::MirCompiler;
+use crate::vx_compiler::VxCompiler;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -51,7 +51,7 @@ pub fn run_files(files: String, vx: bool) {
     let source = std::fs::read_to_string(files).expect("Unable to read file");
 
     let tokens = lexer::lex(&source);
-    let mut program = crate::ast::Program::parser()
+    let mut program = marlin_frontend::ast::Program::parser()
         .parse(IterInput::new(
             tokens.iter().cloned(),
             SimpleSpan {

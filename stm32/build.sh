@@ -7,7 +7,7 @@ program=$(realpath "${1:-$(dirname "$0")/demo.mar}")
 cd "$(dirname "$0")/.."
 mkdir -p build
 
-cargo run --quiet -- "$program"
+cargo run --quiet -p marlinc -- "$program"
 
 target=(-mcpu=cortex-m7 --filetype=obj)
 llc -mtriple=thumbv7em-none-eabihf "${target[@]}" build/output.ll -o build/stm32.o
