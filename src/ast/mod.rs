@@ -49,14 +49,15 @@ mod statement;
 
 pub use crate::compiler::resolver::VarId;
 pub use declaration_statement::DeclarationStatement;
-pub use expr::AllocExpr;
 pub use expr::AssignmentExpr;
 pub use expr::BinaryExpr;
 pub use expr::BinaryOperator;
 pub use expr::BlockExpr;
 pub use expr::CallExpr;
+pub use expr::CastExpr;
 pub use expr::Expr;
 pub use expr::IfExpr;
+pub use expr::IndexExpr;
 pub use expr::Literal;
 pub use expr::LiteralExpr;
 pub use expr::LoopExpr;
@@ -65,8 +66,9 @@ pub use expr::UnaryExpr;
 pub use expr::UnaryOperator;
 pub use expr::VarExpr;
 pub use fn_item::FnItem;
+pub use parsed_type::ArrayType;
+pub use parsed_type::BasicType;
 pub use parsed_type::ParsedType;
-pub use parsed_type::ParsedTypeEnum;
 pub use result_statement::ResultStatement;
 pub use statement::Statement;
 

@@ -25,22 +25,32 @@ Below are some examples of valid and invalid identifiers.
 The following keywords are reserved and cannot be used as identifiers.
 
 ```text
-alloc  and  bool  char  double  else    false  fn    if
-int    let  loop  or    result  true    void   while
+and    as      bool  else  f32  f64   false     fn    i8
+i32    i64     if    let   loop  or   result    true  u8
+u32    u64     void  while
 ```
 
 ## Integer literals
 
-An integer literal is one or more decimal digits, such as `0`, `42` or `1000000`, and has type `int`.
-Leading zeros are allowed and have no effect, so `007` is the same as `7`.
+An integer literal is a number and the [type](types.md#basic-types) that it has, with nothing between them, such as `42i32`.
 
-An `int` ranges from −2<sup>63</sup> to 2<sup>63</sup> − 1. An integer literal outside that range is an
-error.
+The number is one of:
+
+- one or more decimal digits, such as `0`, `42` or `1000000`
+- `0x` and one or more hexadecimal digits, such as `0x58020400` or `0xFF`
+- `0b` and one or more binary digits, such as `0b1101`
+
+The type is `i8`, `u8`, `i32`, `u32`, `i64` or `u64`, and it is required: `0xFFu8` is a `u8`, and `0xFF` alone is an error.
+Only the size in an array type is written without one, as in `[3]i32`.
+
+Leading zeros are allowed and have no effect, so `007i32` is the same as `7i32`. A literal that does not fit in its type
+is an error.
 
 ## Floating-point literals
 
-A floating-point literal is decimal digits with a `.` between them, such as `0.5` or `100.0`, and has
-type `double`. Digits are required on both sides of the `.`, and there is no exponent notation.
+A floating-point literal is decimal digits with a `.` between them and its type, `f32` or `f64`, such as `0.5f32` or
+`100.0f64`. The type is required, and so are digits on both sides of the `.`. There is no exponent notation. The value is
+the nearest one that the type has, and it is an error if the number is too large for its type.
 
 ## Boolean literals
 
@@ -49,14 +59,14 @@ type `double`. Digits are required on both sides of the `.`, and there is no exp
 ## Character literals
 
 A character literal is one character between single quotes,
-such as `'a'` or `'\n'`, and has type `char`.
+such as `'a'` or `'\n'`. It is another way to write the character's code as a `u8`, so `'a'` is the same as `97u8`.
 
 `'` and `\` have to be escaped in a character literal (see [escape sequences](#escape-sequences)), and characters outside of ASCII are not supported.
 
 ## String literals
 
 A string literal is any number of characters between double quotes, such as
-`"Hello, world!\n"`, and has type `char*`. Strings are c-style, and the `char*` pointer points to the first character in the sequence of the null-terminated string.
+`"Hello, world!\n"`, and has type `*[N]u8`: a pointer to an array of its characters and a terminating `\0`, which `N` counts too. `"abc"` is a `*[4]u8`.
 
 `"` and `\` have to be escaped in a string literal (see [escape sequences](#escape-sequences)), and characters outside of ASCII are not supported.
 

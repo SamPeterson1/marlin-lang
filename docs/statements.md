@@ -3,15 +3,15 @@
 A statement is a declaration, a `result` or an expression, followed by a `;`.
 
 ```
-let int x = 1;
-x = x + 1;
+let i64 x = 1i64;
+x = x + 1i64;
 putchar('a');
 ```
 
 The `;` is required even after `if`, loops and blocks, because they are expressions:
 
 ```
-if 1 < 2 {
+if 1i64 < 2i64 {
     putchar('a');
 };
 ```
@@ -24,9 +24,9 @@ A declaration creates a variable in the current scope. It is `let`, a type and a
 followed by `=` and an initializer.
 
 ```
-let int count = 0;
-let char* name = "marlin";
-let double total;
+let i64 count = 0i64;
+let *[]u8 name = "marlin" as *[]u8;
+let f64 total;
 ```
 
 The initializer must have the declared type. Without one, the variable's value is undefined until it
@@ -45,9 +45,9 @@ The initializer is evaluated before the new variable is visible, so it can use t
 about to be hidden. Here the inner `x` is 4:
 
 ```
-let int x = 3;
+let i64 x = 3i64;
 {
-    let int x = x + 1;
+    let i64 x = x + 1i64;
 };
 ```
 
@@ -73,10 +73,10 @@ Here, `result!` exits the loop from inside an `if`. If `i` starts at 0, the valu
 
 ```
 loop {
-    if i * i > 20 {
+    if i * i > 20i64 {
         result! i;
     };
-    i = i + 1;
+    i = i + 1i64;
 }
 ```
 

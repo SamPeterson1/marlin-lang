@@ -20,17 +20,22 @@
 // -----------------------------------------------------------------------------
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
+use crate::ast::BasicType;
+use crate::ast::Literal;
 use crate::compiler::mir::BinaryOperator;
+use crate::compiler::mir::BlockTerminator;
 use crate::compiler::mir::CallInstruction;
 use crate::compiler::mir::Instruction;
-use crate::compiler::mir::LiteralValue;
 use crate::compiler::mir::MirBlockId;
 use crate::compiler::mir::MirContext;
 use crate::compiler::mir::MirFunction;
-use crate::compiler::mir::MirType;
-use crate::compiler::mir::MirValueId;
+use crate::compiler::mir::MirLValueId;
+use crate::compiler::mir::MirRValueId;
 use crate::compiler::mir::UnaryOperator;
+use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
 use crate::compiler::vx_asm::Assembler;
 use crate::compiler::vx_asm::Inst;
 use crate::compiler::vx_asm::Label;
@@ -38,29 +43,19 @@ use crate::compiler::vx_asm::Op;
 use crate::compiler::vx_asm::PAGE_SIZE;
 use crate::compiler::vx_asm::Reg;
 use crate::compiler::vx_asm::Symbol;
+use crate::lexer::FloatSuffix;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
-/// Where Jump and Exit go for a MIR block that is currently being emitted.
-#[derive(Clone, Copy)]
-struct Target {
-    /// Jump (restart) branches here.
-    header: Label,
-    /// Exit branches here.
-    exit: Label,
-    /// The Block or Choice result, which exits store to; None if it is Void, and for the function body.
-    result: Option<MirValueId>,
-}
-
-/// What a MIR value is, in terms of the current frame. Offsets are from the frame pointer.
+/// Where an lvalue is, in terms of the current frame. Offsets are from the frame pointer.
 #[derive(Clone, Copy)]
 enum Place {
-    /// The value is stored in the 8 bytes at this offset.
-    Slot(i32),
-    /// The value is the address of this offset: an alloc, or a parameter's storage.
-    Address(i32),
+    /// It is at this offset: a parameter or a variable.
+    Frame(i32),
+    /// Its address is stored at this offset.
+    Pointer(i32),
 }
 
 pub struct VxCompiler<'a> {
@@ -71,11 +66,18 @@ pub struct VxCompiler<'a> {
     uses_putchar: bool,
     /// The floating-point remainder routine; None until something needs it.
     fmod: Option<Label>,
+    /// The routines that convert between an f32 and an f64; None until something needs them.
+    widen: Option<Label>,
+    narrow: Option<Label>,
     /// Where a failed console connection ends.
     fail: Label,
-    places: HashMap<MirValueId, Place>,
-    targets: HashMap<MirBlockId, Target>,
-    /// Bytes of the current frame in use for slots and allocs, which grow down from the frame pointer.
+    lvalues: HashMap<MirLValueId, Place>,
+    /// The offset from the frame pointer that each rvalue is stored at: 8 bytes, or its size if it is in
+    /// memory (see `is_in_memory`).
+    rvalues: HashMap<MirRValueId, i32>,
+    /// The label of each MIR block that has been reached so far.
+    blocks: HashMap<MirBlockId, Label>,
+    /// Bytes of the current frame in use for values and variables, which grow down from the frame pointer.
     locals_size: u32,
     /// Bytes the current frame needs for arguments that its calls pass on the stack.
     outgoing_size: u32,
@@ -103,6 +105,9 @@ const FT0: Reg = Reg::F(0);
 const FT1: Reg = Reg::F(1);
 const FT2: Reg = Reg::F(2);
 const FT3: Reg = Reg::F(3);
+/// More temporaries. They are also argument registers, so these can't be used while arguments are in place.
+const SCRATCH0: Reg = Reg::R(14);
+const SCRATCH1: Reg = Reg::R(15);
 
 /// The first argument and return value are in r10 or f10. The specification doesn't say how integer and
 /// floating-point arguments mix, nor where a seventh goes: here each kind counts its own registers, and
@@ -139,15 +144,19 @@ impl<'a> VxCompiler<'a> {
             putchar,
             uses_putchar: false,
             fmod: None,
+            widen: None,
+            narrow: None,
             fail,
-            places: HashMap::new(),
-            targets: HashMap::new(),
+            lvalues: HashMap::new(),
+            rvalues: HashMap::new(),
+            blocks: HashMap::new(),
             locals_size: 0,
             outgoing_size: 0,
         };
 
         // in order of name, so that the same program always gives the same image
-        let mut fns: Vec<_> = mir.fns.iter().collect();
+        let fns = mir.fns();
+        let mut fns: Vec<_> = fns.iter().collect();
         fns.sort_by_key(|(fn_name, _)| *fn_name);
 
         for (fn_name, _) in &fns {
@@ -163,6 +172,12 @@ impl<'a> VxCompiler<'a> {
         if let Some(fmod) = compiler.fmod {
             compiler.emit_fmod(fmod);
         }
+        if let Some(widen) = compiler.widen {
+            compiler.emit_widen(widen);
+        }
+        if let Some(narrow) = compiler.narrow {
+            compiler.emit_narrow(narrow);
+        }
         if compiler.uses_putchar {
             compiler.emit_putchar();
         }
@@ -174,12 +189,90 @@ impl<'a> VxCompiler<'a> {
             .expect("Failed to write VisionVX listing to file");
     }
 
-    /// A parameter's value is the address of its storage, whatever the parameter's own type.
-    fn ty(&self, id: MirValueId) -> MirType {
-        match self.places.get(&id) {
-            Some(Place::Address(_)) => MirType::Ptr,
-            _ => self.mir.value(id).ty,
+    /// Gets how many bytes a type takes in memory.
+    ///
+    /// # Arguments
+    /// - `ty`: the type.
+    ///
+    /// # Panics
+    /// If `ty` is a slice, which has no size.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::size_of(u32_ty); // 4
+    /// ```
+    fn size_of(ty: Ty) -> u32 {
+        match &*ty {
+            ResolvedType::Basic(BasicType::I64 | BasicType::U64 | BasicType::F64)
+            | ResolvedType::Ptr(_) => 8,
+            ResolvedType::Basic(BasicType::I32 | BasicType::U32 | BasicType::F32) => 4,
+            ResolvedType::Basic(BasicType::I8 | BasicType::U8 | BasicType::Boolean) => 1,
+            ResolvedType::Basic(BasicType::Void) => 0,
+            ResolvedType::Array(array) => u32::try_from(array.size)
+                .ok()
+                .and_then(|size| size.checked_mul(Self::size_of(array.ty)))
+                .expect("array is too long"),
+            ResolvedType::Slice(_) => {
+                panic!("a slice has no size, so it can only be used through a pointer")
+            }
         }
+    }
+
+    /// Checks whether a type is kept in memory because no register holds it: arrays, and void, which is
+    /// empty. A register that is said to hold such a value holds its address.
+    ///
+    /// # Arguments
+    /// - `ty`: the type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::is_in_memory(u32_ty); // false
+    /// ```
+    fn is_in_memory(ty: Ty) -> bool {
+        matches!(
+            &*ty,
+            ResolvedType::Array(_) | ResolvedType::Basic(BasicType::Void)
+        )
+    }
+
+    /// Checks whether a type is kept in floating-point registers, which only hold 64-bit floats.
+    ///
+    /// # Arguments
+    /// - `ty`: the type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::is_f64(u32_ty); // false
+    /// ```
+    fn is_f64(ty: Ty) -> bool {
+        matches!(&*ty, ResolvedType::Basic(BasicType::F64))
+    }
+
+    /// Checks whether a type is a 32-bit float. No instruction works on those, so an integer register holds its
+    /// 32 bits, and arithmetic converts it to an f64 and back.
+    ///
+    /// # Arguments
+    /// - `ty`: the type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::is_f32(u32_ty); // false
+    /// ```
+    fn is_f32(ty: Ty) -> bool {
+        matches!(&*ty, ResolvedType::Basic(BasicType::F32))
+    }
+
+    /// Gets the type of an rvalue.
+    ///
+    /// # Arguments
+    /// - `id`: the rvalue.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let ty = self.ty(unary.operand);
+    /// ```
+    fn ty(&self, id: MirRValueId) -> Ty {
+        self.mir.rvalue(id).ty
     }
 
     fn emit(&mut self, inst: Inst) {
@@ -250,27 +343,98 @@ impl<'a> VxCompiler<'a> {
         -(self.locals_size as i32)
     }
 
-    /// Loads the value of `id` into `reg`, which must be of the right kind for its type.
-    fn read(&mut self, id: MirValueId, reg: Reg) {
-        match *self
-            .places
+    /// Puts the address of `offset` from the frame pointer in a register.
+    ///
+    /// # Arguments
+    /// - `reg`: the register.
+    /// - `offset`: the offset.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.emit_frame_address(T0, offset);
+    /// ```
+    fn emit_frame_address(&mut self, reg: Reg, offset: i32) {
+        match i8::try_from(offset) {
+            Ok(offset) => self.emit(Inst::Immediate(Op::Addi, reg, FP, offset)),
+            Err(_) => {
+                self.emit_constant(reg, offset as i64);
+                self.emit(Inst::Register(Op::Add, reg, reg, FP));
+            }
+        }
+    }
+
+    /// Gets where an lvalue is.
+    ///
+    /// # Arguments
+    /// - `id`: the lvalue.
+    ///
+    /// # Panics
+    /// If no instruction has defined it yet.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let place = self.place(load.lvalue);
+    /// ```
+    fn place(&self, id: MirLValueId) -> Place {
+        *self
+            .lvalues
             .get(&id)
-            .unwrap_or_else(|| panic!("MIR value {:?} used before it is defined", id))
-        {
-            Place::Slot(offset) => self.emit_slot_load(reg, offset),
-            Place::Address(offset) => match i8::try_from(offset) {
-                Ok(offset) => self.emit(Inst::Immediate(Op::Addi, reg, FP, offset)),
-                Err(_) => {
-                    self.emit_constant(reg, offset as i64);
-                    self.emit(Inst::Register(Op::Add, reg, reg, FP));
-                }
-            },
+            .unwrap_or_else(|| panic!("MIR lvalue {id:?} used before it is defined"))
+    }
+
+    /// Puts the address of an lvalue in a register.
+    ///
+    /// # Arguments
+    /// - `id`: the lvalue.
+    /// - `reg`: the register, which must be an integer one.
+    ///
+    /// # Panics
+    /// If no instruction has defined `id` yet.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read_address(address_of.lvalue, T0);
+    /// ```
+    fn read_address(&mut self, id: MirLValueId, reg: Reg) {
+        match self.place(id) {
+            Place::Frame(offset) => self.emit_frame_address(reg, offset),
+            Place::Pointer(offset) => self.emit_slot_load(reg, offset),
+        }
+    }
+
+    /// Defines an lvalue that is wherever a register points.
+    ///
+    /// # Arguments
+    /// - `id`: the lvalue.
+    /// - `reg`: the register with its address.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.define_address(deref.result, T0);
+    /// ```
+    fn define_address(&mut self, id: MirLValueId, reg: Reg) {
+        let offset = self.reserve(8);
+        self.lvalues
+            .insert(id, Place::Pointer(offset));
+        self.emit_slot_store(reg, offset);
+    }
+
+    /// Loads the value of `id` into `reg`, which must be of the right kind for its type.
+    fn read(&mut self, id: MirRValueId, reg: Reg) {
+        let offset = *self
+            .rvalues
+            .get(&id)
+            .unwrap_or_else(|| panic!("MIR rvalue {id:?} used before it is defined"));
+        if Self::is_in_memory(self.ty(id)) {
+            self.emit_frame_address(reg, offset);
+        } else {
+            self.emit_slot_load(reg, offset);
         }
     }
 
     /// Loads the value of `id` into `int` or `float`, whichever its type needs, and returns that register.
-    fn read_either(&mut self, id: MirValueId, int: Reg, float: Reg) -> Reg {
-        let reg = if self.ty(id) == MirType::F64 {
+    fn read_either(&mut self, id: MirRValueId, int: Reg, float: Reg) -> Reg {
+        let reg = if Self::is_f64(self.ty(id)) {
             float
         } else {
             int
@@ -280,53 +444,122 @@ impl<'a> VxCompiler<'a> {
     }
 
     /// Stores `reg` as the value of `id`.
-    fn define(&mut self, id: MirValueId, reg: Reg) {
-        let offset = match self.places.get(&id) {
-            Some(Place::Slot(offset)) => *offset,
-            Some(Place::Address(_)) => {
-                panic!("MIR value {:?} is an address, and can't be assigned", id)
-            }
-            None => {
-                let offset = self.reserve(8);
-                self.places
-                    .insert(id, Place::Slot(offset));
-                offset
-            }
-        };
+    fn define(&mut self, id: MirRValueId, reg: Reg) {
+        let offset = self.reserve(8);
+        self.rvalues.insert(id, offset);
         self.emit_slot_store(reg, offset);
     }
 
+    /// Reserves the memory for an rvalue that is kept there.
+    ///
+    /// # Arguments
+    /// - `id`: the rvalue.
+    /// - `reg`: the register to put the memory's address in.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.define_in_memory(load.result, T1);
+    /// self.emit_copy(ty);
+    /// ```
+    fn define_in_memory(&mut self, id: MirRValueId, reg: Reg) {
+        let offset = self.reserve(Self::size_of(self.ty(id)));
+        self.rvalues.insert(id, offset);
+        self.emit_frame_address(reg, offset);
+    }
+
     /// The instructions that load and store a `ty` in memory.
-    fn memory_ops(ty: MirType) -> (Op, Op) {
-        match ty {
-            MirType::I64 | MirType::Ptr => (Op::Ld, Op::Sd),
-            MirType::I8 => (Op::Lb, Op::Sb),
-            MirType::I1 => (Op::Lbu, Op::Sb),
-            MirType::F64 => (Op::Fld, Op::Fsd),
-            MirType::Void => panic!("Void is not stored in memory"),
+    fn memory_ops(ty: Ty) -> (Op, Op) {
+        match &*ty {
+            ResolvedType::Basic(BasicType::I64 | BasicType::U64) | ResolvedType::Ptr(_) => {
+                (Op::Ld, Op::Sd)
+            }
+            ResolvedType::Basic(BasicType::I32) => (Op::Lw, Op::Sw),
+            ResolvedType::Basic(BasicType::U32 | BasicType::F32) => (Op::Lwu, Op::Sw),
+            ResolvedType::Basic(BasicType::I8) => (Op::Lb, Op::Sb),
+            ResolvedType::Basic(BasicType::U8 | BasicType::Boolean) => (Op::Lbu, Op::Sb),
+            ResolvedType::Basic(BasicType::F64) => (Op::Fld, Op::Fsd),
+            _ => panic!("no register holds a {ty:?}"),
         }
     }
 
-    /// Registers hold I8 sign-extended and I1 as 0 or 1. Wraps the result of 64-bit arithmetic in `reg` to that.
-    fn emit_wrap(&mut self, ty: MirType, reg: Reg) {
-        match ty {
-            MirType::I8 => {
+    /// Copies a value that is kept in memory from where T0 points to where T1 points. Overwrites both.
+    ///
+    /// # Arguments
+    /// - `ty`: the value's type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read(store.value, T0);
+    /// self.read_address(store.lvalue, T1);
+    /// self.emit_copy(ty);
+    /// ```
+    fn emit_copy(&mut self, ty: Ty) {
+        let size = Self::size_of(ty);
+        if size == 0 {
+            return;
+        }
+
+        let mut element = ty;
+        while let ResolvedType::Array(array) = &*element {
+            element = array.ty;
+        }
+        // an element is only aligned to its own size
+        let (load, store, step) = match Self::size_of(element) {
+            8 => (Op::Ld, Op::Sd, 8),
+            4 => (Op::Lw, Op::Sw, 4),
+            _ => (Op::Lb, Op::Sb, 1),
+        };
+
+        let next = self.asm.new_label("copy");
+        self.emit_constant(SCRATCH0, size as i64);
+        self.emit(Inst::Register(Op::Add, SCRATCH0, SCRATCH0, T0));
+        self.emit_label(next);
+        self.emit(Inst::Memory(load, SCRATCH1, T0, 0));
+        self.emit(Inst::Memory(store, SCRATCH1, T1, 0));
+        self.emit(Inst::Immediate(Op::Addi, T0, T0, step));
+        self.emit(Inst::Immediate(Op::Addi, T1, T1, step));
+        self.emit(Inst::Branch(Op::Bne, T0, SCRATCH0, next));
+    }
+
+    /// Registers hold a signed integer sign-extended, an unsigned one zero-extended, and a bool as 0 or 1.
+    /// Wraps the result of 64-bit arithmetic in `reg` to that.
+    fn emit_wrap(&mut self, ty: Ty, reg: Reg) {
+        match &*ty {
+            ResolvedType::Basic(BasicType::U8) => {
+                self.emit(Inst::Immediate(Op::Slli, reg, reg, 56));
+                self.emit(Inst::Immediate(Op::Srli, reg, reg, 56));
+            }
+            ResolvedType::Basic(BasicType::I8) => {
                 self.emit(Inst::Immediate(Op::Slli, reg, reg, 56));
                 self.emit(Inst::Immediate(Op::Srai, reg, reg, 56));
             }
-            MirType::I1 => self.emit(Inst::Immediate(Op::Andi, reg, reg, 1)),
+            ResolvedType::Basic(BasicType::I32) => {
+                self.emit(Inst::Immediate(Op::Slli, reg, reg, 32));
+                self.emit(Inst::Immediate(Op::Srai, reg, reg, 32));
+            }
+            ResolvedType::Basic(BasicType::U32) => {
+                self.emit(Inst::Immediate(Op::Slli, reg, reg, 32));
+                self.emit(Inst::Immediate(Op::Srli, reg, reg, 32));
+            }
+            ResolvedType::Basic(BasicType::Boolean) => {
+                self.emit(Inst::Immediate(Op::Andi, reg, reg, 1))
+            }
             _ => {}
         }
     }
 
-    /// Where each argument of these types is passed: in a register, or at an offset into the stack arguments.
-    /// Also returns the size of the stack arguments.
-    fn argument_places(types: &[MirType]) -> (Vec<Result<Reg, u32>>, u32) {
+    /// Where each argument is passed: in a register, or at an offset into the stack arguments. Also returns
+    /// the size of the stack arguments. A function that returns an array takes the address to write it to as
+    /// an extra first argument.
+    fn argument_places(args: &[Ty], ret_ty: Ty) -> (Vec<Result<Reg, u32>>, u32) {
         let (mut ints, mut floats, mut stack_size) = (0, 0, 0);
-        let places = types
+        if let ResolvedType::Array(_) = &*ret_ty {
+            ints += 1;
+        }
+        let places = args
             .iter()
             .map(|ty| {
-                let (count, reg): (_, fn(u8) -> Reg) = if *ty == MirType::F64 {
+                let (count, reg): (_, fn(u8) -> Reg) = if Self::is_f64(*ty) {
                     (&mut floats, Reg::F)
                 } else {
                     (&mut ints, Reg::R)
@@ -343,7 +576,7 @@ impl<'a> VxCompiler<'a> {
         (places, stack_size)
     }
 
-    /// The frame, from the top: stack arguments, saved r1 and r16 (which r16 points to), slots and allocs,
+    /// The frame, from the top: stack arguments, saved r1 and r16 (which r16 points to), values and variables,
     /// and the arguments of calls (which r2 points to).
     fn emit_function(&mut self, label: Label, fn_item: &MirFunction) {
         self.locals_size = 0;
@@ -360,15 +593,25 @@ impl<'a> VxCompiler<'a> {
         self.emit(Inst::Wide(Op::Lsi, T0, 0));
         self.emit(Inst::Register(Op::Add, SP, SP, T0));
 
-        let types: Vec<MirType> = fn_item
+        let mir = self.mir;
+        let ret_slot = if let ResolvedType::Array(_) = &*fn_item.ret_ty {
+            let offset = self.reserve(8);
+            self.emit_slot_store(Reg::R(FIRST_ARG), offset);
+            Some(offset)
+        } else {
+            None
+        };
+
+        // all of them are saved first, because copying an array overwrites argument registers
+        let types: Vec<Ty> = fn_item
             .args
             .iter()
-            .map(|param| self.mir.value(*param).ty)
+            .map(|arg| mir.lvalue(*arg).ty)
             .collect();
-        for (param, place) in fn_item
+        for (arg, place) in fn_item
             .args
             .iter()
-            .zip(Self::argument_places(&types).0)
+            .zip(Self::argument_places(&types, fn_item.ret_ty).0)
         {
             let reg = place.unwrap_or_else(|offset| {
                 self.emit_slot_load(T0, 16 + offset as i32);
@@ -376,38 +619,78 @@ impl<'a> VxCompiler<'a> {
             });
             let offset = self.reserve(8);
             self.emit_slot_store(reg, offset);
-            self.places
-                .insert(*param, Place::Address(offset));
+            self.lvalues
+                .insert(*arg, Place::Frame(offset));
+        }
+        // the caller passed the address of its own copy
+        for (arg, ty) in fn_item.args.iter().zip(types) {
+            if Self::is_in_memory(ty)
+                && let Place::Frame(address) = self.place(*arg)
+            {
+                let offset = self.reserve(Self::size_of(ty));
+                self.lvalues
+                    .insert(*arg, Place::Frame(offset));
+                self.emit_slot_load(T0, address);
+                self.emit_frame_address(T1, offset);
+                self.emit_copy(ty);
+            }
         }
 
-        for alloc in &fn_item.allocs {
-            let element_size = match alloc.ty {
-                MirType::I8 | MirType::I1 => 1,
-                MirType::I64 | MirType::F64 | MirType::Ptr => 8,
-                MirType::Void => panic!("Void can't be allocated"),
-            };
-            let offset = self.reserve(element_size * alloc.array_len.max(1));
-            self.places
-                .insert(alloc.result, Place::Address(offset));
+        for variable in &fn_item.variables {
+            let offset = self.reserve(Self::size_of(mir.lvalue(*variable).ty));
+            self.lvalues
+                .insert(*variable, Place::Frame(offset));
         }
 
-        let header = self.asm.new_label("body");
-        let exit = self.asm.new_label("return");
-        self.emit_block(fn_item.body, Target { header, exit, result: None });
-        self.emit_label(exit);
+        // following the jumps reaches a value's definition before its uses, and skips blocks that never run
+        let mut emitted = HashSet::new();
+        let mut pending = vec![fn_item.body];
+        while let Some(id) = pending.pop() {
+            if !emitted.insert(id) {
+                continue;
+            }
+            let label = self.block(id);
+            self.emit_label(label);
 
-        if fn_item.ty != MirType::Void {
-            self.read_either(
-                fn_item.ret_val.unwrap(),
-                Reg::R(FIRST_ARG),
-                Reg::F(FIRST_ARG),
-            );
+            let block = mir.block(id);
+            for instruction in &block.instructions {
+                self.emit_instruction(instruction);
+            }
+
+            match &block.terminator {
+                BlockTerminator::Jump(jump) => {
+                    let dest = self.block(jump.dest);
+                    self.emit_jump(dest);
+                    pending.push(jump.dest);
+                }
+                BlockTerminator::Branch(branch) => {
+                    // a branch only reaches 127 instructions, so it skips a jump, which reaches 32767
+                    let otherwise = self.block(branch.otherwise);
+                    let skip = self.asm.new_label("then");
+                    self.read(branch.condition, T0);
+                    self.emit(Inst::Branch(Op::Bne, T0, ZERO, skip));
+                    self.emit(Inst::Jal(ZERO, otherwise));
+                    self.emit_label(skip);
+                    let then = self.block(branch.then);
+                    self.emit_jump(then);
+                    pending.extend([branch.otherwise, branch.then]);
+                }
+                BlockTerminator::Return(ret) => {
+                    if let Some(offset) = ret_slot {
+                        self.read(ret.value, T0);
+                        self.emit_slot_load(T1, offset);
+                        self.emit_copy(fn_item.ret_ty);
+                    } else {
+                        self.read_either(ret.value, Reg::R(FIRST_ARG), Reg::F(FIRST_ARG));
+                    }
+                    self.emit(Inst::OneSource(Op::Mv, SP, FP));
+                    self.emit(Inst::Memory(Op::Ld, FP, SP, 0));
+                    self.emit(Inst::Memory(Op::Ld, RA, SP, 8));
+                    self.emit(Inst::Immediate(Op::Addi, SP, SP, 16));
+                    self.emit_return();
+                }
+            }
         }
-        self.emit(Inst::OneSource(Op::Mv, SP, FP));
-        self.emit(Inst::Memory(Op::Ld, FP, SP, 0));
-        self.emit(Inst::Memory(Op::Ld, RA, SP, 8));
-        self.emit(Inst::Immediate(Op::Addi, SP, SP, 16));
-        self.emit_return();
 
         let frame_size = (self.locals_size + self.outgoing_size).next_multiple_of(16) as i32;
         self.asm.insts[frame_size_at] = Inst::Wide(Op::Li, T0, (-frame_size >> 16) as i16);
@@ -418,59 +701,34 @@ impl<'a> VxCompiler<'a> {
         self.emit(Inst::Immediate(Op::Jalr, ZERO, RA, 0));
     }
 
-    /// Gives a Block or Choice's result the slot that exits store it to; None if it is Void.
-    fn result_slot(&mut self, result: MirValueId) -> Option<MirValueId> {
-        if self.ty(result) == MirType::Void {
-            return None;
-        }
-        let offset = self.reserve(8);
-        self.places
-            .insert(result, Place::Slot(offset));
-        Some(result)
-    }
-
-    /// Emits `id` starting at `target.header`. Falling off the end exits it.
-    fn emit_block(&mut self, id: MirBlockId, target: Target) {
-        self.targets.insert(id, target);
-        self.emit_label(target.header);
-        self.emit_instructions(id);
-
-        // falling off the end exits without storing: the result is undefined
-        self.emit_jump(target.exit);
-        self.targets.remove(&id);
-    }
-
-    /// Emits `id`'s instructions here, without making it a block that can be exited.
-    fn emit_instructions(&mut self, id: MirBlockId) {
-        let mir = self.mir;
-        for instruction in &mir.block(id).instructions {
-            self.emit_instruction(instruction);
-        }
-    }
-
-    /// Branches to `dest` if `condition` holds (always, if None), then continues.
-    fn emit_branch(&mut self, condition: Option<MirValueId>, dest: Label) {
-        let Some(condition) = condition else {
-            return self.emit_jump(dest);
-        };
-        // a branch only reaches 127 instructions, so it skips a jump, which reaches 32767
-        let continue_label = self.asm.new_label("continue");
-        self.read(condition, T0);
-        self.emit(Inst::Branch(Op::Beq, T0, ZERO, continue_label));
-        self.emit(Inst::Jal(ZERO, dest));
-        self.emit_label(continue_label);
+    /// Gets the label of a MIR block, which is made the first time.
+    ///
+    /// # Arguments
+    /// - `id`: the block.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let dest = self.block(jump.dest);
+    /// ```
+    fn block(&mut self, id: MirBlockId) -> Label {
+        *self
+            .blocks
+            .entry(id)
+            .or_insert_with(|| self.asm.new_label("block"))
     }
 
     fn emit_instruction(&mut self, instruction: &Instruction) {
         match instruction {
             Instruction::Constant(constant) => {
-                let value = match constant.literal {
-                    LiteralValue::I8(value) => value as u32 as i8 as i64,
-                    LiteralValue::I64(value) => value,
+                let value = match &constant.literal {
+                    Literal::Int(value, _) => *value as i64,
                     // a slot holds the same 8 bytes whichever kind of register stores it
-                    LiteralValue::F64(value) => value.to_bits() as i64,
-                    LiteralValue::I1(value) => value as i64,
-                    LiteralValue::String(ref value) => {
+                    Literal::Float(value, FloatSuffix::F64) => value.to_bits() as i64,
+                    Literal::Float(value, FloatSuffix::F32) => {
+                        (value.into_inner() as f32).to_bits() as i64
+                    }
+                    Literal::Bool(value) => *value as i64,
+                    Literal::String(value) => {
                         let symbol = self
                             .asm
                             .add_rodata([value.as_bytes(), b"\0"].concat());
@@ -479,6 +737,10 @@ impl<'a> VxCompiler<'a> {
                     }
                 };
                 self.emit_constant(T0, value);
+                // -2^31 is the negation of 2^31, which is not an i32
+                if let Literal::Int(..) = constant.literal {
+                    self.emit_wrap(self.ty(constant.result), T0);
+                }
                 self.define(constant.result, T0);
             }
 
@@ -492,100 +754,121 @@ impl<'a> VxCompiler<'a> {
             Instruction::Unary(unary) => {
                 let ty = self.ty(unary.operand);
                 let operand = self.read_either(unary.operand, T0, FT0);
-                match (unary.operator, ty) {
-                    (UnaryOperator::Neg, MirType::F64) => {
+                match (unary.operator, &*ty) {
+                    (UnaryOperator::Neg, ResolvedType::Basic(BasicType::F32)) => {
+                        self.emit_constant(ADDR, 1 << 31);
+                        self.emit(Inst::Register(Op::Xor, operand, operand, ADDR))
+                    }
+                    (UnaryOperator::Neg, ResolvedType::Basic(BasicType::F64)) => {
                         self.emit(Inst::OneSource(Op::Fneg, operand, operand))
                     }
                     (UnaryOperator::Neg, _) => {
                         self.emit(Inst::OneSource(Op::Neg, operand, operand));
                         self.emit_wrap(ty, operand);
                     }
-                    // logical on I1, bitwise on the rest
-                    (UnaryOperator::Not, MirType::I1) => {
+                    // logical on a bool, bitwise on the rest
+                    (UnaryOperator::Not, ResolvedType::Basic(BasicType::Boolean)) => {
                         self.emit(Inst::Immediate(Op::Xori, operand, operand, 1))
                     }
-                    (UnaryOperator::Not, MirType::F64) => panic!("Not is not defined on F64"),
+                    (UnaryOperator::Not, ResolvedType::Basic(BasicType::F32 | BasicType::F64)) => {
+                        panic!("Not is not defined on floats")
+                    }
                     (UnaryOperator::Not, _) => {
-                        self.emit(Inst::OneSource(Op::Not, operand, operand))
+                        self.emit(Inst::OneSource(Op::Not, operand, operand));
+                        self.emit_wrap(ty, operand);
                     }
                 }
                 self.define(unary.result, operand);
             }
 
+            // a pointer to a slice does not hold its length
+            Instruction::Cast(cast) => {
+                let (from, to) = (self.ty(cast.operand), self.ty(cast.result));
+                self.read_either(cast.operand, T0, FT0);
+                if from == to {
+                    // nothing to convert
+                } else if to.is_float() {
+                    if Self::is_f32(from) {
+                        self.emit_call_widen();
+                    } else if from.is_integer() {
+                        if Self::is_f32(to) {
+                            self.emit_shorten(from);
+                        }
+                        self.emit_int_to_double(from);
+                    }
+                    if Self::is_f32(to) {
+                        self.emit_call_narrow();
+                    }
+                } else if from.is_float() {
+                    if Self::is_f32(from) {
+                        self.emit_call_widen();
+                    }
+                    self.emit_double_to_integer(to);
+                } else {
+                    self.emit_wrap(to, T0);
+                }
+                self.define(cast.result, if Self::is_f64(to) { FT0 } else { T0 });
+            }
+
             Instruction::Load(load) => {
-                let ty = self.mir.value(load.result).ty;
-                let reg = if ty == MirType::F64 { FT0 } else { T0 };
-                self.read(load.ptr, T0);
-                self.emit(Inst::Memory(Self::memory_ops(ty).0, reg, T0, 0));
+                let ty = self.ty(load.result);
+                if Self::is_in_memory(ty) {
+                    self.read_address(load.lvalue, T0);
+                    self.define_in_memory(load.result, T1);
+                    return self.emit_copy(ty);
+                }
+
+                let reg = if Self::is_f64(ty) { FT0 } else { T0 };
+                let load_op = Self::memory_ops(ty).0;
+                match self.place(load.lvalue) {
+                    Place::Frame(offset) => self.emit_frame_access(load_op, reg, offset),
+                    Place::Pointer(offset) => {
+                        self.emit_slot_load(T0, offset);
+                        self.emit(Inst::Memory(load_op, reg, T0, 0));
+                    }
+                }
                 self.define(load.result, reg);
             }
 
             Instruction::Store(store) => {
-                let store_op = Self::memory_ops(self.ty(store.value)).1;
-                self.read(store.ptr, T0);
+                let ty = self.ty(store.value);
+                if Self::is_in_memory(ty) {
+                    self.read(store.value, T0);
+                    self.read_address(store.lvalue, T1);
+                    return self.emit_copy(ty);
+                }
+
                 let value = self.read_either(store.value, T1, FT0);
-                self.emit(Inst::Memory(store_op, value, T0, 0));
-            }
-
-            Instruction::Block(block) => {
-                let header = self.asm.new_label("block");
-                let exit = self.asm.new_label("block_exit");
-                let result = self.result_slot(block.result);
-
-                self.emit_block(block.block, Target { header, exit, result });
-                self.emit_label(exit);
-            }
-
-            Instruction::Choice(choice) => {
-                // exiting any arm leaves the Choice, storing to its result
-                let result = self.result_slot(choice.result);
-                let merge = self.asm.new_label("choice_merge");
-
-                for arm in &choice.arms {
-                    // reached only once every earlier arm's condition has failed
-                    self.emit_instructions(arm.condition_block);
-
-                    let body = self.asm.new_label("choice_body");
-                    let next = self.asm.new_label("choice_next");
-                    // skips a jump, for its range: see emit_branch
-                    self.read(arm.condition, T0);
-                    self.emit(Inst::Branch(Op::Bne, T0, ZERO, body));
-                    self.emit(Inst::Jal(ZERO, next));
-
-                    self.emit_block(arm.body, Target { header: body, exit: merge, result });
-                    self.emit_label(next);
+                let store_op = Self::memory_ops(ty).1;
+                match self.place(store.lvalue) {
+                    Place::Frame(offset) => self.emit_frame_access(store_op, value, offset),
+                    Place::Pointer(offset) => {
+                        self.emit_slot_load(T0, offset);
+                        self.emit(Inst::Memory(store_op, value, T0, 0));
+                    }
                 }
-
-                // no arm's condition held
-                if let Some(otherwise) = choice.otherwise {
-                    let header = self.asm.new_label("choice_otherwise");
-                    self.emit_block(otherwise, Target { header, exit: merge, result });
-                }
-                self.emit_label(merge);
             }
 
-            Instruction::Jump(jump) => {
-                let header = self
-                    .targets
-                    .get(&jump.dest)
-                    .expect("Jump target must enclose the jump")
-                    .header;
-                self.emit_branch(jump.condition, header);
+            Instruction::AddressOf(address_of) => {
+                self.read_address(address_of.lvalue, T0);
+                self.define(address_of.result, T0);
             }
 
-            Instruction::Exit(exit) => {
-                let target = *self
-                    .targets
-                    .get(&exit.dest)
-                    .expect("Exit target must enclose the exit");
+            Instruction::Deref(deref) => {
+                self.read(deref.ptr, T0);
+                self.define_address(deref.result, T0);
+            }
 
-                // storing before a conditional exit is harmless: if the exit isn't taken, the result is only
-                // read after a later exit overwrites it, or after falling off the end (undefined anyway)
-                if let (Some(result), Some(value)) = (target.result, exit.value) {
-                    let value = self.read_either(value, T0, FT0);
-                    self.define(result, value);
+            Instruction::Index(index) => {
+                let element_size = Self::size_of(self.mir.lvalue(index.result).ty);
+                self.read_address(index.array, T0);
+                self.read(index.index, T1);
+                if element_size != 1 {
+                    self.emit_constant(ADDR, element_size as i64);
+                    self.emit(Inst::Register(Op::Mul, T1, T1, ADDR));
                 }
-                self.emit_branch(exit.condition, target.exit);
+                self.emit(Inst::Register(Op::Add, T0, T0, T1));
+                self.define_address(index.result, T0);
             }
         }
     }
@@ -597,12 +880,13 @@ impl<'a> VxCompiler<'a> {
             .unwrap_or_else(|| panic!("call to undefined function {}", call.fn_name));
         self.uses_putchar |= label == self.putchar;
 
-        let types: Vec<MirType> = call
+        let ret_ty = self.ty(call.dest);
+        let types: Vec<Ty> = call
             .arguments
             .iter()
             .map(|arg| self.ty(*arg))
             .collect();
-        let (places, stack_size) = Self::argument_places(&types);
+        let (places, stack_size) = Self::argument_places(&types, ret_ty);
         self.outgoing_size = self.outgoing_size.max(stack_size);
 
         // reading an argument only overwrites ADDR and its own register, so never an earlier argument
@@ -618,12 +902,18 @@ impl<'a> VxCompiler<'a> {
                 }
             }
         }
+        if let ResolvedType::Array(_) = &*ret_ty {
+            self.define_in_memory(call.dest, Reg::R(FIRST_ARG));
+        } else if Self::is_in_memory(ret_ty) {
+            // void, so nothing is written there
+            self.define_in_memory(call.dest, ADDR);
+        }
         self.emit(Inst::Jal(RA, label));
 
-        match self.ty(call.dest) {
-            MirType::Void => {}
-            MirType::F64 => self.define(call.dest, Reg::F(FIRST_ARG)),
-            _ => self.define(call.dest, Reg::R(FIRST_ARG)),
+        if Self::is_f64(ret_ty) {
+            self.define(call.dest, Reg::F(FIRST_ARG));
+        } else if !Self::is_in_memory(ret_ty) {
+            self.define(call.dest, Reg::R(FIRST_ARG));
         }
     }
 
@@ -631,14 +921,22 @@ impl<'a> VxCompiler<'a> {
     fn emit_binary(
         &mut self,
         operator: BinaryOperator,
-        left: MirValueId,
-        right: MirValueId,
+        left: MirRValueId,
+        right: MirRValueId,
     ) -> Reg {
         let ty = self.ty(left);
 
-        if ty == MirType::F64 {
-            self.read(left, FT0);
-            self.read(right, FT1);
+        if ty.is_float() {
+            if Self::is_f32(ty) {
+                self.read(right, T0);
+                self.emit_call_widen();
+                self.emit(Inst::OneSource(Op::Fmv, FT1, FT0));
+                self.read(left, T0);
+                self.emit_call_widen();
+            } else {
+                self.read(left, FT0);
+                self.read(right, FT1);
+            }
             let (op, dst, l, r) = match operator {
                 BinaryOperator::Add => (Op::Fadd, FT0, FT0, FT1),
                 BinaryOperator::Sub => (Op::Fsub, FT0, FT0, FT1),
@@ -649,7 +947,7 @@ impl<'a> VxCompiler<'a> {
                         .fmod
                         .get_or_insert_with(|| self.asm.new_label("fmod"));
                     self.emit(Inst::Jal(RA, fmod));
-                    return FT0;
+                    return self.emit_float_result(ty);
                 }
                 BinaryOperator::Eq => (Op::Feq, T0, FT0, FT1),
                 // less or greater, so false if either is NaN
@@ -667,28 +965,38 @@ impl<'a> VxCompiler<'a> {
                 | BinaryOperator::BitXor
                 | BinaryOperator::Shl
                 | BinaryOperator::Shr => {
-                    panic!("{operator:?} is not defined on F64")
+                    panic!("{operator:?} is not defined on floats")
                 }
             };
             self.emit(Inst::Register(op, dst, l, r));
-            return dst;
+            return if dst == FT0 {
+                self.emit_float_result(ty)
+            } else {
+                dst
+            };
         }
 
         self.read(left, T0);
         self.read(right, T1);
+        // a u32 is positive as a 64-bit signed number, so only u64 needs the unsigned instructions
+        let (div, rem, shr, slt) = if let ResolvedType::Basic(BasicType::U64) = &*ty {
+            (Op::Divu, Op::Remu, Op::Srl, Op::Sltu)
+        } else {
+            (Op::Div, Op::Rem, Op::Sra, Op::Slt)
+        };
         let (op, l, r) = match operator {
             BinaryOperator::Add => (Op::Add, T0, T1),
             BinaryOperator::Sub => (Op::Sub, T0, T1),
             BinaryOperator::Mul => (Op::Mul, T0, T1),
-            BinaryOperator::Div => (Op::Div, T0, T1),
-            BinaryOperator::Rem => (Op::Rem, T0, T1),
+            BinaryOperator::Div => (div, T0, T1),
+            BinaryOperator::Rem => (rem, T0, T1),
             BinaryOperator::BitAnd => (Op::And, T0, T1),
             BinaryOperator::BitOr => (Op::Or, T0, T1),
             BinaryOperator::BitXor | BinaryOperator::Eq | BinaryOperator::Ne => (Op::Xor, T0, T1),
             BinaryOperator::Shl => (Op::Sll, T0, T1),
-            BinaryOperator::Shr => (Op::Sra, T0, T1),
-            BinaryOperator::Lt | BinaryOperator::Ge => (Op::Slt, T0, T1),
-            BinaryOperator::Gt | BinaryOperator::Le => (Op::Slt, T1, T0),
+            BinaryOperator::Shr => (shr, T0, T1),
+            BinaryOperator::Lt | BinaryOperator::Ge => (slt, T0, T1),
+            BinaryOperator::Gt | BinaryOperator::Le => (slt, T1, T0),
         };
         self.emit(Inst::Register(op, T0, l, r));
 
@@ -703,6 +1011,379 @@ impl<'a> VxCompiler<'a> {
             _ => self.emit_wrap(ty, T0),
         }
         T0
+    }
+
+    /// Puts the result of floating-point arithmetic where its type is kept. An f64 has more than twice the
+    /// precision of an f32, so rounding to it first does not change the result.
+    ///
+    /// # Arguments
+    /// - `ty`: the type of the operands. The result is in FT0.
+    ///
+    /// # Returns
+    /// The register the result is in.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// return self.emit_float_result(ty);
+    /// ```
+    fn emit_float_result(&mut self, ty: Ty) -> Reg {
+        if Self::is_f32(ty) {
+            self.emit_call_narrow();
+            T0
+        } else {
+            FT0
+        }
+    }
+
+    /// Converts the f32 in T0 to an f64, in FT0. Overwrites T1, ADDR and FT2.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read(cast.operand, T0);
+    /// self.emit_call_widen();
+    /// self.define(cast.result, FT0);
+    /// ```
+    fn emit_call_widen(&mut self) {
+        let widen = *self
+            .widen
+            .get_or_insert_with(|| self.asm.new_label("widen"));
+        self.emit(Inst::Jal(RA, widen));
+    }
+
+    /// Converts the f64 in FT0 to the nearest f32, in T0. Overwrites T1, ADDR, FT0, FT2 and the scratch registers.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read(cast.operand, FT0);
+    /// self.emit_call_narrow();
+    /// self.define(cast.result, T0);
+    /// ```
+    fn emit_call_narrow(&mut self) {
+        let narrow = *self
+            .narrow
+            .get_or_insert_with(|| self.asm.new_label("narrow"));
+        self.emit(Inst::Jal(RA, narrow));
+    }
+
+    /// Emits the routine that `emit_call_widen` calls.
+    ///
+    /// # Arguments
+    /// - `label`: where it starts.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.emit_widen(widen);
+    /// ```
+    fn emit_widen(&mut self, label: Label) {
+        let finite = self.asm.new_label("widen_finite");
+        let (magnitude, sign) = (T1, T0);
+
+        self.emit_label(label);
+        // the f32's fields, where an f64 has them
+        self.emit(Inst::Immediate(Op::Slli, magnitude, T0, 33));
+        self.emit(Inst::Immediate(Op::Srli, magnitude, magnitude, 4));
+        self.emit(Inst::Immediate(Op::Srli, sign, T0, 31));
+        self.emit(Inst::Immediate(Op::Slli, sign, sign, 63));
+
+        // that is too small by the difference between the exponents' biases, even if it is subnormal
+        self.emit(Inst::OneSource(Op::Fmvfx, FT0, magnitude));
+        self.emit_constant(ADDR, 2f64.powi(1023 - 127).to_bits() as i64);
+        self.emit(Inst::OneSource(Op::Fmvfx, FT2, ADDR));
+        self.emit(Inst::Register(Op::Fmul, FT0, FT0, FT2));
+
+        // infinity and NaN have the largest exponent in both
+        self.emit_constant(ADDR, 0xff << 52);
+        self.emit(Inst::Register(Op::Slt, ADDR, magnitude, ADDR));
+        self.emit(Inst::Branch(Op::Bne, ADDR, ZERO, finite));
+        self.emit_constant(ADDR, 0x7ff << 52);
+        self.emit(Inst::Register(Op::Or, magnitude, magnitude, ADDR));
+        self.emit(Inst::OneSource(Op::Fmvfx, FT0, magnitude));
+
+        self.emit_label(finite);
+        self.emit(Inst::OneSource(Op::Fmvxf, magnitude, FT0));
+        self.emit(Inst::Register(Op::Or, magnitude, magnitude, sign));
+        self.emit(Inst::OneSource(Op::Fmvfx, FT0, magnitude));
+        self.emit_return();
+    }
+
+    /// Emits the routine that `emit_call_narrow` calls. It rounds to even if two are as near.
+    ///
+    /// # Arguments
+    /// - `label`: where it starts.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.emit_narrow(narrow);
+    /// ```
+    fn emit_narrow(&mut self, label: Label) {
+        let subnormal = self.asm.new_label("narrow_subnormal");
+        let infinite = self.asm.new_label("narrow_infinite");
+        let nan = self.asm.new_label("narrow_nan");
+        let done = self.asm.new_label("narrow_done");
+        let (sign, magnitude) = (SCRATCH0, T1);
+
+        self.emit_label(label);
+        self.emit(Inst::OneSource(Op::Fmvxf, sign, FT0));
+        self.emit(Inst::Immediate(Op::Srli, sign, sign, 63));
+        self.emit(Inst::Immediate(Op::Slli, sign, sign, 31));
+        self.emit(Inst::OneSource(Op::Fabs, FT0, FT0));
+        self.emit(Inst::OneSource(Op::Fmvxf, magnitude, FT0));
+
+        self.emit(Inst::Register(Op::Feq, T0, FT0, FT0));
+        self.emit(Inst::Branch(Op::Beq, T0, ZERO, nan));
+        // halfway between the largest f32 and 2^128, which would be the next one
+        self.emit_constant(ADDR, (2f64.powi(128) - 2f64.powi(103)).to_bits() as i64);
+        self.emit(Inst::Branch(Op::Bge, magnitude, ADDR, infinite));
+        self.emit_constant(ADDR, 2f64.powi(-126).to_bits() as i64);
+        self.emit(Inst::Register(Op::Slt, T0, magnitude, ADDR));
+        self.emit(Inst::Branch(Op::Bne, T0, ZERO, subnormal));
+
+        // add just under half of what the last bit that is kept is worth, or exactly half if that bit is set
+        self.emit(Inst::Immediate(Op::Srli, T0, magnitude, 29));
+        self.emit(Inst::Immediate(Op::Andi, T0, T0, 1));
+        self.emit(Inst::Register(Op::Add, T0, T0, magnitude));
+        self.emit_constant(ADDR, (1 << 28) - 1 - ((1023 - 127) << 52));
+        self.emit(Inst::Register(Op::Add, T0, T0, ADDR));
+        self.emit(Inst::Immediate(Op::Srli, T0, T0, 29));
+        self.emit_jump(done);
+
+        // the last bit of 2^-97 is worth 2^-149, as that of a subnormal f32 is, so the addition rounds to it
+        self.emit_label(subnormal);
+        self.emit_constant(ADDR, 2f64.powi(-97).to_bits() as i64);
+        self.emit(Inst::OneSource(Op::Fmvfx, FT2, ADDR));
+        self.emit(Inst::Register(Op::Fadd, FT0, FT0, FT2));
+        self.emit(Inst::OneSource(Op::Fmvxf, T0, FT0));
+        self.emit(Inst::Register(Op::Sub, T0, T0, ADDR));
+        self.emit_jump(done);
+
+        self.emit_label(infinite);
+        self.emit_constant(T0, f32::INFINITY.to_bits() as i64);
+        self.emit_jump(done);
+
+        self.emit_label(nan);
+        self.emit_constant(T0, f32::NAN.to_bits() as i64);
+
+        self.emit_label(done);
+        self.emit(Inst::Register(Op::Or, T0, T0, sign));
+        self.emit_return();
+    }
+
+    /// Makes the integer in T0 fit in the 53 bits of an f64 without changing which f32 is nearest, so that
+    /// converting it to an f64 on the way to an f32 does not round twice. If it needs more than 53 bits, its low 11
+    /// are replaced by one that says whether any of them were set.
+    ///
+    /// # Arguments
+    /// - `ty`: the integer's type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.emit_shorten(ty);
+    /// self.emit_int_to_double(ty);
+    /// self.emit_call_narrow();
+    /// ```
+    fn emit_shorten(&mut self, ty: Ty) {
+        if Self::size_of(ty) < 8 {
+            return;
+        }
+        let short = self.asm.new_label("shorten_done");
+
+        // the high bits are all 0, or all 1 if it is negative
+        if ty.is_unsigned() {
+            self.emit(Inst::Immediate(Op::Srli, T1, T0, 53));
+        } else {
+            self.emit(Inst::Immediate(Op::Srai, T1, T0, 53));
+            self.emit(Inst::Immediate(Op::Srai, ADDR, T0, 63));
+            self.emit(Inst::Register(Op::Xor, T1, T1, ADDR));
+        }
+        self.emit(Inst::Branch(Op::Beq, T1, ZERO, short));
+
+        // the sum carries into bit 11 if any of the low 11 are set
+        self.emit_constant(ADDR, 0x7ff);
+        self.emit(Inst::Register(Op::And, T1, T0, ADDR));
+        self.emit(Inst::Register(Op::Add, T1, T1, ADDR));
+        self.emit(Inst::Register(Op::Or, T0, T0, T1));
+        self.emit_constant(ADDR, !0x7ff);
+        self.emit(Inst::Register(Op::And, T0, T0, ADDR));
+        self.emit_label(short);
+    }
+
+    /// Converts the integer in T0 to the nearest double, in FT0. It converts the halves of the integer
+    /// separately, by making them the low bits of a large double, and then subtracts what that added.
+    ///
+    /// # Arguments
+    /// - `ty`: the integer's type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read(cast.operand, T0);
+    /// self.emit_int_to_double(ty);
+    /// self.define(cast.result, FT0);
+    /// ```
+    fn emit_int_to_double(&mut self, ty: Ty) {
+        let (two_52, two_84) = (2f64.powi(52), 2f64.powi(84));
+        let is_unsigned = ty.is_unsigned();
+        let two_63 = if is_unsigned { 0.0 } else { 2f64.powi(63) };
+
+        // FT1 = 2^52 + the low half
+        self.emit_constant(ADDR, u32::MAX as i64);
+        self.emit(Inst::Register(Op::And, T1, T0, ADDR));
+        self.emit_constant(ADDR, two_52.to_bits() as i64);
+        self.emit(Inst::Register(Op::Or, T1, T1, ADDR));
+        self.emit(Inst::OneSource(Op::Fmvfx, FT1, T1));
+
+        // FT0 = 2^84 + 2^63 + the high half, whose sign the 2^63 removes. Unsigned ones do without it
+        if is_unsigned {
+            self.emit(Inst::Immediate(Op::Srli, T0, T0, 32));
+        } else {
+            self.emit(Inst::Immediate(Op::Srai, T0, T0, 32));
+            self.emit_constant(ADDR, 1 << 31);
+            self.emit(Inst::Register(Op::Add, T0, T0, ADDR));
+        }
+        self.emit_constant(ADDR, two_84.to_bits() as i64);
+        self.emit(Inst::Register(Op::Or, T0, T0, ADDR));
+        self.emit(Inst::OneSource(Op::Fmvfx, FT0, T0));
+
+        // only the last addition rounds
+        self.emit_constant(ADDR, (two_84 + two_63 + two_52).to_bits() as i64);
+        self.emit(Inst::OneSource(Op::Fmvfx, FT2, ADDR));
+        self.emit(Inst::Register(Op::Fsub, FT0, FT0, FT2));
+        self.emit(Inst::Register(Op::Fadd, FT0, FT0, FT1));
+    }
+
+    /// Converts the double in FT0 to an integer type, in T0. It rounds toward zero, and gives the nearest
+    /// integer if the double does not fit, or 0 for NaN.
+    ///
+    /// # Arguments
+    /// - `ty`: the integer type.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read(cast.operand, FT0);
+    /// self.emit_double_to_integer(self.ty(cast.result));
+    /// self.define(cast.result, T0);
+    /// ```
+    fn emit_double_to_integer(&mut self, ty: Ty) {
+        match &*ty {
+            ResolvedType::Basic(BasicType::I8) => {
+                self.emit_double_to_int();
+                self.emit_clamp(i8::MIN as i64, i8::MAX as i64);
+            }
+            ResolvedType::Basic(BasicType::U8) => {
+                self.emit_double_to_int();
+                self.emit_clamp(0, u8::MAX as i64);
+            }
+            ResolvedType::Basic(BasicType::I32) => {
+                self.emit_double_to_int();
+                self.emit_clamp(i32::MIN as i64, i32::MAX as i64);
+            }
+            ResolvedType::Basic(BasicType::U32) => {
+                self.emit_double_to_int();
+                self.emit_clamp(0, u32::MAX as i64);
+            }
+            ResolvedType::Basic(BasicType::U64) => {
+                // 2^63 or more does not fit in an i64, so FT2 holds that bit while the rest is converted
+                let small = self.asm.new_label("cast_small");
+                self.emit(Inst::OneSource(Op::Fmvfx, FT2, ZERO));
+                self.emit_constant(ADDR, 2f64.powi(63).to_bits() as i64);
+                self.emit(Inst::OneSource(Op::Fmvfx, FT1, ADDR));
+                self.emit(Inst::Register(Op::Fle, T0, FT1, FT0));
+                self.emit(Inst::Branch(Op::Beq, T0, ZERO, small));
+                self.emit(Inst::Register(Op::Fsub, FT0, FT0, FT1));
+                self.emit_constant(ADDR, i64::MIN);
+                self.emit(Inst::OneSource(Op::Fmvfx, FT2, ADDR));
+                self.emit_label(small);
+
+                self.emit_double_to_int();
+                self.emit_clamp(0, i64::MAX);
+                self.emit(Inst::OneSource(Op::Fmvxf, T1, FT2));
+                self.emit(Inst::Register(Op::Or, T0, T0, T1));
+            }
+            _ => self.emit_double_to_int(),
+        }
+    }
+
+    /// Replaces the i64 in T0 by the nearest one in a range.
+    ///
+    /// # Arguments
+    /// - `min`: the smallest i64 in the range.
+    /// - `max`: the largest one.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.emit_clamp(0, u32::MAX as i64);
+    /// ```
+    fn emit_clamp(&mut self, min: i64, max: i64) {
+        let above_min = self.asm.new_label("clamp_above_min");
+        let below_max = self.asm.new_label("clamp_below_max");
+        self.emit_constant(ADDR, min);
+        self.emit(Inst::Branch(Op::Bge, T0, ADDR, above_min));
+        self.emit(Inst::OneSource(Op::Mv, T0, ADDR));
+        self.emit_label(above_min);
+        self.emit_constant(ADDR, max);
+        self.emit(Inst::Branch(Op::Bge, ADDR, T0, below_max));
+        self.emit(Inst::OneSource(Op::Mv, T0, ADDR));
+        self.emit_label(below_max);
+    }
+
+    /// Converts the double in FT0 to an i64, in T0. It rounds toward zero, and gives the nearest integer
+    /// if the double does not fit, or 0 for NaN.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.read(cast.operand, FT0);
+    /// self.emit_double_to_int();
+    /// self.define(cast.result, T0);
+    /// ```
+    fn emit_double_to_int(&mut self) {
+        let (bits, shift, value) = (T1, SCRATCH0, SCRATCH1);
+        let zero = self.asm.new_label("cast_zero");
+        let too_large = self.asm.new_label("cast_too_large");
+        let shift_left = self.asm.new_label("cast_shift_left");
+        let sign = self.asm.new_label("cast_sign");
+        let done = self.asm.new_label("cast_done");
+
+        self.emit(Inst::OneSource(Op::Fmvxf, bits, FT0));
+        self.emit(Inst::Register(Op::Feq, T0, FT0, FT0));
+        self.emit(Inst::Branch(Op::Beq, T0, ZERO, zero));
+
+        // the double is a 53-bit integer, times 2 to the power of the exponent minus 1075
+        self.emit(Inst::Immediate(Op::Srai, shift, bits, 52));
+        self.emit_constant(ADDR, 0x7ff);
+        self.emit(Inst::Register(Op::And, shift, shift, ADDR));
+        self.emit_constant(ADDR, -1075);
+        self.emit(Inst::Register(Op::Add, shift, shift, ADDR));
+        self.emit_constant(ADDR, (1 << 52) - 1);
+        self.emit(Inst::Register(Op::And, value, bits, ADDR));
+        self.emit_constant(ADDR, 1 << 52);
+        self.emit(Inst::Register(Op::Or, value, value, ADDR));
+
+        // 2^63 or more
+        self.emit(Inst::Wide(Op::Li, ADDR, 11));
+        self.emit(Inst::Branch(Op::Bge, shift, ADDR, too_large));
+        self.emit(Inst::Branch(Op::Bge, shift, ZERO, shift_left));
+        // less than 1
+        self.emit(Inst::OneSource(Op::Neg, shift, shift));
+        self.emit(Inst::Wide(Op::Li, ADDR, 53));
+        self.emit(Inst::Branch(Op::Bge, shift, ADDR, zero));
+        self.emit(Inst::Register(Op::Sra, T0, value, shift));
+        self.emit_jump(sign);
+
+        self.emit_label(shift_left);
+        self.emit(Inst::Register(Op::Sll, T0, value, shift));
+        self.emit_label(sign);
+        self.emit(Inst::Branch(Op::Bge, bits, ZERO, done));
+        self.emit(Inst::OneSource(Op::Neg, T0, T0));
+        self.emit_jump(done);
+
+        self.emit_label(too_large);
+        self.emit_constant(T0, i64::MAX);
+        self.emit(Inst::Branch(Op::Bge, bits, ZERO, done));
+        self.emit_constant(T0, i64::MIN);
+        self.emit_jump(done);
+
+        self.emit_label(zero);
+        self.emit(Inst::Wide(Op::Li, T0, 0));
+        self.emit_label(done);
     }
 
     /// FT0 = the remainder of FT0 / FT1 with the sign of FT0, as C's fmod: the instruction set has none.

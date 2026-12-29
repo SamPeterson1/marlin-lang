@@ -28,10 +28,10 @@ use rand::distr::SampleString;
 use rand::distr::slice::Choose;
 use rand::rngs::StdRng;
 
+use crate::ast::BasicType;
 use crate::ast::BlockExpr;
 use crate::ast::Expr;
 use crate::ast::ParsedType;
-use crate::ast::ParsedTypeEnum;
 use crate::ast::PrimaryExpr;
 use crate::ast::Statement;
 use crate::ast::TokenIter;
@@ -131,7 +131,7 @@ pub fn parse_tokens<O>(
 ///
 /// # Examples
 /// ```ignore
-/// assert_error(AllocExpr::parser(), "alloc [", at(Token::LeftSquare, 7, 7), label("type"));
+/// assert_error(ParsedType::parser(), "*;", at(Token::Semicolon, 2, 2), label("type"));
 /// ```
 pub fn assert_error<O: std::fmt::Debug>(
     parser: impl Parser<'static, Tokens, O, extra::Err<ParseError>>,
@@ -208,19 +208,14 @@ pub fn boxed_var(name: &str, start: usize) -> SimpleSpanned<Box<Expr>, Position>
     Spanned { inner: Box::new(var.inner), span: var.span }
 }
 
-/// Makes the node for a type without pointers, on line 1.
+/// Makes the node for a type without prefixes, on line 1.
 ///
 /// # Arguments
-/// - `parsed_type`: the base type.
+/// - `basic`: the base type.
 /// - `start`: the column of its first character.
 /// - `end`: the column of its last character.
-pub fn ty(
-    parsed_type: ParsedTypeEnum,
-    start: usize,
-    end: usize,
-) -> SimpleSpanned<ParsedType, Position> {
-    let parsed_type = at(parsed_type, start, end);
-    at(ParsedType { parsed_type, pointer_levels: 0 }, start, end)
+pub fn ty(basic: BasicType, start: usize, end: usize) -> SimpleSpanned<ParsedType, Position> {
+    at(ParsedType::Basic(basic), start, end)
 }
 
 /// Makes the node for a `{}` on line 1.

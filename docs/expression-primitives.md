@@ -6,20 +6,20 @@ Primitives are the operands that [expressions](expressions.md) are built from. A
 
 The simplest type of expression primitive is a literal, which can be constant values of any form as described in [Lexical structure](lexical-structure.md#integer-literals).
 
-For example, `42`, `0.5`, `true`, `'a'` and `"text"` are all literals.
+For example, `42i64`, `0.5f64`, `true`, `'a'` and `"text"` are all literals.
 
 ## Variables
 
 The name of a variable or parameter gives its current value.
 
 For example, if `count` is a variable that holds 3, the value of `count` is 3, and the value of
-`count + 1` is 4.
+`count + 1i64` is 4.
 
 ## Parentheses
 
 Parentheses are a special type of primitive that allow you to nest expressions and treat entire nested expressions as primary values.
 
-For example, `(1 + 2) * 3` is 9, while `1 + 2 * 3` is 7.
+For example, `(1i64 + 2i64) * 3i64` is 9, while `1i64 + 2i64 * 3i64` is 7.
 
 ## Calls
 
@@ -30,7 +30,7 @@ type. Arguments are evaluated from left to right.
 The value of a call is the value the function returns, and its type is the function's return type.
 
 For example, `putchar('a')` calls `putchar` with one argument. With a function `add` that returns
-the sum of two `int`s, `add(1, add(2, 3))` is 6.
+the sum of two `i64`s, `add(1i64, add(2i64, 3i64))` is 6.
 
 ## `alloc`
 
@@ -58,7 +58,7 @@ This block prints `a`, and its value is 3:
 ```
 {
     putchar('a');
-    result 1 + 2;
+    result 1i64 + 2i64;
 }
 ```
 
@@ -68,9 +68,9 @@ An `if` is a condition and a block, then any number of `else if`s with their own
 block, and optionally an `else` with a block.
 
 ```
-if n < 0 {
+if n < 0i64 {
     putchar('-');
-} else if n == 0 {
+} else if n == 0i64 {
     putchar('0');
 } else {
     putchar('+');
@@ -105,10 +105,10 @@ A loop runs its body repeatedly, until its condition is `false` or a
 
 ```
 loop {
-    if i == 3 {
-        result! 0;
+    if i == 3i64 {
+        result! 0i64;
     };
-    i = i + 1;
+    i = i + 1i64;
 }
 ```
 
@@ -118,8 +118,8 @@ loop {
 before each iteration.
 
 ```
-while n > 0 {
-    n = n / 2;
+while n > 0i64 {
+    n = n / 2i64;
 }
 ```
 

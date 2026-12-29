@@ -27,6 +27,8 @@ use super::Position;
 use super::Token;
 use super::TokenError;
 use super::TokenKind;
+use crate::lexer::FloatSuffix;
+use crate::lexer::IntSuffix;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -42,6 +44,7 @@ use super::TokenKind;
 
 #[test]
 fn test_lexer() {
+    let char_literal = |c: u8| Ok(Token::IntLiteral((c.into(), Some(IntSuffix::U8))));
     let token_cases: Vec<(Vec<&str>, Vec<Result<Token, TokenError>>)> = vec![
         (vec![";"], vec![Ok(Token::Semicolon)]),
         (vec!["void"], vec![Ok(Token::Void)]),
@@ -81,52 +84,104 @@ fn test_lexer() {
         (vec!["fn"], vec![Ok(Token::Fn)]),
         (vec!["while"], vec![Ok(Token::While)]),
         (vec!["loop"], vec![Ok(Token::Loop)]),
-        (vec!["alloc"], vec![Ok(Token::Alloc)]),
+        (vec!["as"], vec![Ok(Token::As)]),
         (vec!["result"], vec![Ok(Token::Result(0))]),
         (vec!["result!"], vec![Ok(Token::Result(1))]),
         (vec!["result!!!"], vec![Ok(Token::Result(3))]),
-        (vec!["int"], vec![Ok(Token::Int)]),
-        (vec!["double"], vec![Ok(Token::Double)]),
+        (vec!["i8"], vec![Ok(Token::I8)]),
+        (vec!["u8"], vec![Ok(Token::U8)]),
+        (vec!["i32"], vec![Ok(Token::I32)]),
+        (vec!["u32"], vec![Ok(Token::U32)]),
+        (vec!["i64"], vec![Ok(Token::I64)]),
+        (vec!["u64"], vec![Ok(Token::U64)]),
+        (vec!["f32"], vec![Ok(Token::F32)]),
+        (vec!["f64"], vec![Ok(Token::F64)]),
         (vec!["bool"], vec![Ok(Token::Bool)]),
-        (vec!["char"], vec![Ok(Token::Char)]),
-        (vec!["124"], vec![Ok(Token::IntLiteral(124))]),
+        (vec!["124"], vec![Ok(Token::IntLiteral((124, None)))]),
         (
             vec!["-", "7"],
-            vec![Ok(Token::Minus), Ok(Token::IntLiteral(7))],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral((7, None)))],
         ),
-        (vec!["0"], vec![Ok(Token::IntLiteral(0))]),
+        (vec!["0"], vec![Ok(Token::IntLiteral((0, None)))]),
         (
             vec!["-", "0"],
-            vec![Ok(Token::Minus), Ok(Token::IntLiteral(0))],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral((0, None)))],
         ),
-        (vec!["0124"], vec![Ok(Token::IntLiteral(124))]),
+        (vec!["0124"], vec![Ok(Token::IntLiteral((124, None)))]),
         (
             vec!["-", "0124"],
-            vec![Ok(Token::Minus), Ok(Token::IntLiteral(124))],
+            vec![Ok(Token::Minus), Ok(Token::IntLiteral((124, None)))],
         ),
         (
             vec!["9223372036854775807"],
-            vec![Ok(Token::IntLiteral(i64::MAX as u64))],
+            vec![Ok(Token::IntLiteral((i64::MAX as u64, None)))],
         ),
         (
             vec!["-", "9223372036854775808"],
-            vec![Ok(Token::Minus), Ok(Token::IntLiteral(9223372036854775808))],
+            vec![
+                Ok(Token::Minus),
+                Ok(Token::IntLiteral((9223372036854775808, None))),
+            ],
         ),
         (
             vec!["9223372036854775808"],
-            vec![Ok(Token::IntLiteral(9223372036854775808))],
+            vec![Ok(Token::IntLiteral((9223372036854775808, None)))],
         ),
         (
             vec!["18446744073709551615"],
-            vec![Ok(Token::IntLiteral(u64::MAX))],
+            vec![Ok(Token::IntLiteral((u64::MAX, None)))],
         ),
         (vec!["18446744073709551616"], vec![Err(TokenError::Unknown)]),
+        (vec!["0x0"], vec![Ok(Token::IntLiteral((0, None)))]),
+        (
+            vec!["0x58020aBF"],
+            vec![Ok(Token::IntLiteral((0x58020abf, None)))],
+        ),
+        (
+            vec!["0xffffffffffffffff"],
+            vec![Ok(Token::IntLiteral((u64::MAX, None)))],
+        ),
+        (vec!["0x10000000000000000"], vec![Err(TokenError::Unknown)]),
+        (
+            vec!["5i8"],
+            vec![Ok(Token::IntLiteral((5, Some(IntSuffix::I8))))],
+        ),
+        (
+            vec!["0u8"],
+            vec![Ok(Token::IntLiteral((0, Some(IntSuffix::U8))))],
+        ),
+        (
+            vec!["5i32"],
+            vec![Ok(Token::IntLiteral((5, Some(IntSuffix::I32))))],
+        ),
+        (
+            vec!["0xffu32"],
+            vec![Ok(Token::IntLiteral((0xff, Some(IntSuffix::U32))))],
+        ),
+        (
+            vec!["0b11i64"],
+            vec![Ok(Token::IntLiteral((3, Some(IntSuffix::I64))))],
+        ),
+        (
+            vec!["18446744073709551615u64"],
+            vec![Ok(Token::IntLiteral((u64::MAX, Some(IntSuffix::U64))))],
+        ),
+        // the nearest f32, not the nearest f64
+        (
+            vec!["0.1f32"],
+            vec![Ok(Token::FloatLiteral((
+                f64::from(0.1f32).try_into().unwrap(),
+                FloatSuffix::F32,
+            )))],
+        ),
+        (vec!["0b0"], vec![Ok(Token::IntLiteral((0, None)))]),
+        (vec!["0b0101"], vec![Ok(Token::IntLiteral((5, None)))]),
         (
             vec!["x", "-", "1"],
             vec![
                 Ok(Token::Identifier("x".to_string())),
                 Ok(Token::Minus),
-                Ok(Token::IntLiteral(1)),
+                Ok(Token::IntLiteral((1, None))),
             ],
         ),
         (
@@ -134,7 +189,7 @@ fn test_lexer() {
             vec![
                 Ok(Token::Minus),
                 Ok(Token::Minus),
-                Ok(Token::IntLiteral(124)),
+                Ok(Token::IntLiteral((124, None))),
             ],
         ),
         (
@@ -142,33 +197,48 @@ fn test_lexer() {
             vec![Err(TokenError::Unknown)],
         ),
         (
-            vec!["0.0"],
-            vec![Ok(Token::DoubleLiteral(0.0.try_into().unwrap()))],
+            vec!["0.0f64"],
+            vec![Ok(Token::FloatLiteral((
+                0.0.try_into().unwrap(),
+                FloatSuffix::F64,
+            )))],
         ),
         (
-            vec!["-", "0.0"],
+            vec!["-", "0.0f64"],
             vec![
                 Ok(Token::Minus),
-                Ok(Token::DoubleLiteral(0.0.try_into().unwrap())),
+                Ok(Token::FloatLiteral((
+                    0.0.try_into().unwrap(),
+                    FloatSuffix::F64,
+                ))),
             ],
         ),
         (
-            vec!["14.012"],
-            vec![Ok(Token::DoubleLiteral(14.012.try_into().unwrap()))],
+            vec!["14.012f64"],
+            vec![Ok(Token::FloatLiteral((
+                14.012.try_into().unwrap(),
+                FloatSuffix::F64,
+            )))],
         ),
         (
-            vec!["-", "9.21"],
+            vec!["-", "9.21f64"],
             vec![
                 Ok(Token::Minus),
-                Ok(Token::DoubleLiteral(9.21.try_into().unwrap())),
+                Ok(Token::FloatLiteral((
+                    9.21.try_into().unwrap(),
+                    FloatSuffix::F64,
+                ))),
             ],
         ),
         (
-            vec!["-", "-", "9.21"],
+            vec!["-", "-", "9.21f64"],
             vec![
                 Ok(Token::Minus),
                 Ok(Token::Minus),
-                Ok(Token::DoubleLiteral(9.21.try_into().unwrap())),
+                Ok(Token::FloatLiteral((
+                    9.21.try_into().unwrap(),
+                    FloatSuffix::F64,
+                ))),
             ],
         ),
         (vec!["true"], vec![Ok(Token::BoolLiteral(true))]),
@@ -181,16 +251,16 @@ fn test_lexer() {
             vec!["False"],
             vec![Ok(Token::Identifier("False".to_string()))],
         ),
-        (vec!["'a'"], vec![Ok(Token::CharLiteral('a'))]),
-        (vec!["'\\n'"], vec![Ok(Token::CharLiteral('\n'))]),
-        (vec!["'\\t'"], vec![Ok(Token::CharLiteral('\t'))]),
-        (vec!["'\\r'"], vec![Ok(Token::CharLiteral('\r'))]),
-        (vec!["'\\0'"], vec![Ok(Token::CharLiteral('\0'))]),
-        (vec!["'\"'"], vec![Ok(Token::CharLiteral('"'))]),
-        (vec!["' '"], vec![Ok(Token::CharLiteral(' '))]),
-        (vec!["'\\''"], vec![Ok(Token::CharLiteral('\''))]),
-        (vec!["'\\\"'"], vec![Ok(Token::CharLiteral('"'))]),
-        (vec!["'\\\\'"], vec![Ok(Token::CharLiteral('\\'))]),
+        (vec!["'a'"], vec![char_literal(b'a')]),
+        (vec!["'\\n'"], vec![char_literal(b'\n')]),
+        (vec!["'\\t'"], vec![char_literal(b'\t')]),
+        (vec!["'\\r'"], vec![char_literal(b'\r')]),
+        (vec!["'\\0'"], vec![char_literal(b'\0')]),
+        (vec!["'\"'"], vec![char_literal(b'"')]),
+        (vec!["' '"], vec![char_literal(b' ')]),
+        (vec!["'\\''"], vec![char_literal(b'\'')]),
+        (vec!["'\\\"'"], vec![char_literal(b'"')]),
+        (vec!["'\\\\'"], vec![char_literal(b'\\')]),
         (vec!["'\\o'"], vec![Err(TokenError::Unknown)]),
         (
             vec![r#""""#],
@@ -237,7 +307,7 @@ fn test_lexer() {
         (
             vec!["0", "invalid_ident"],
             vec![
-                Ok(Token::IntLiteral(0)),
+                Ok(Token::IntLiteral((0, None))),
                 Ok(Token::Identifier("invalid_ident".to_string())),
             ],
         ),
@@ -303,6 +373,7 @@ fn test_lexer() {
 #[test]
 fn test_adjacent_tokens() {
     let identifier = |name: &str| Token::Identifier(name.to_string());
+    let int = |value| Token::IntLiteral((value, None));
     let cases = [
         // the longest operator wins
         ("<<=", vec![Token::LeftShift, Token::Assignment]),
@@ -311,6 +382,25 @@ fn test_adjacent_tokens() {
         ("===", vec![Token::Equal, Token::Assignment]),
         ("!==", vec![Token::NotEqual, Token::Assignment]),
         ("!!=", vec![Token::Not, Token::NotEqual]),
+        // a digit that its base does not have starts another token
+        (
+            "0b12",
+            vec![Token::IntLiteral((1, None)), Token::IntLiteral((2, None))],
+        ),
+        ("0xfg", vec![Token::IntLiteral((15, None)), identifier("g")]),
+        // so does a suffix that isn't a type
+        ("5u3", vec![int(5), identifier("u3")]),
+        ("5i", vec![int(5), identifier("i")]),
+        (
+            "5u32x",
+            vec![
+                Token::IntLiteral((5, Some(IntSuffix::U32))),
+                identifier("x"),
+            ],
+        ),
+        // the f is a digit
+        ("0x5f32", vec![int(0x5f32)]),
+        ("0x", vec![Token::IntLiteral((0, None)), identifier("x")]),
         ("-->", vec![Token::Minus, Token::Arrow]),
         ("<-", vec![Token::Less, Token::Minus]),
         // `result` takes every `!` that touches it, even from a `!=`
@@ -329,9 +419,9 @@ fn test_adjacent_tokens() {
             ],
         ),
         (
-            "1.5x",
+            "1.5f64x",
             vec![
-                Token::DoubleLiteral(1.5.try_into().unwrap()),
+                Token::FloatLiteral((1.5.try_into().unwrap(), FloatSuffix::F64)),
                 identifier("x"),
             ],
         ),
@@ -346,8 +436,8 @@ fn test_adjacent_tokens() {
 #[test]
 fn test_keyword_in_identifier() {
     let keywords = [
-        "void", "and", "or", "let", "if", "else", "fn", "while", "loop", "alloc", "result", "int",
-        "double", "bool", "char", "true", "false",
+        "void", "and", "or", "let", "if", "else", "fn", "while", "loop", "as", "result", "i8",
+        "u8", "i32", "u32", "i64", "u64", "f32", "f64", "bool", "true", "false",
     ];
 
     for keyword in keywords {
@@ -371,14 +461,20 @@ fn test_invalid_tokens() {
         // characters that start no token
         ("@#", vec![(error(), 0..1), (error(), 1..2)]),
         ("é", vec![(error(), 0..2)]),
-        // a double needs digits on both sides of its `.`
+        // a float needs digits on both sides of its `.`
         (
             "1.",
-            vec![(Ok(Token::IntLiteral(1)), 0..1), (error(), 1..2)],
+            vec![(Ok(Token::IntLiteral((1, None))), 0..1), (error(), 1..2)],
         ),
         (
             ".5",
-            vec![(error(), 0..1), (Ok(Token::IntLiteral(5)), 1..2)],
+            vec![(error(), 0..1), (Ok(Token::IntLiteral((5, None))), 1..2)],
+        ),
+        ("1.5", vec![(Err(TokenError::MissingSuffix), 0..3)]),
+        // too large for an f32, but not for an f64
+        (
+            "1000000000000000000000000000000000000000.0f32",
+            vec![(error(), 0..45)],
         ),
         // a char literal has exactly one character
         ("''", vec![(error(), 0..1), (error(), 1..2)]),
@@ -390,6 +486,8 @@ fn test_invalid_tokens() {
                 (error(), 3..4),
             ],
         ),
+        // only ASCII characters have a u8
+        ("'é'", vec![(error(), 0..4)]),
         // unknown escapes
         (r"'\q'", vec![(error(), 0..4)]),
         (r#""a\qb""#, vec![(error(), 0..6)]),
@@ -425,7 +523,7 @@ fn test_display() {
         (Token::RightParen, ")"),
         // the rest are shown as their variant
         (Token::Plus, "Plus"),
-        (Token::IntLiteral(5), "IntLiteral(5)"),
+        (Token::IntLiteral((5, None)), "IntLiteral((5, None))"),
     ];
 
     for (token, expected) in cases {

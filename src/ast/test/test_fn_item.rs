@@ -19,7 +19,7 @@
 // -----------------------------------------------------------------------------
 
 use super::FnItem;
-use crate::ast::ParsedTypeEnum;
+use crate::ast::BasicType;
 use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
 use crate::ast::test_utils::empty_block;
@@ -44,32 +44,24 @@ use crate::lexer::Token;
 #[test]
 fn test_fn_item() {
     assert_eq!(
-        parse(FnItem::parser(), "fn f() -> int {}"),
+        parse(FnItem::parser(), "fn f() -> i64 {}"),
         Ok(FnItem {
             name: at("f".to_string(), 4, 4),
             args: vec![],
-            ret_ty: ty(ParsedTypeEnum::Integer, 11, 13),
+            ret_ty: ty(BasicType::I64, 11, 13),
             body: empty_block(15),
         })
     );
     assert_eq!(
-        parse(FnItem::parser(), "fn f(a: int, b: char) -> void {}"),
+        parse(FnItem::parser(), "fn f(a: i64, b: u8) -> void {}"),
         Ok(FnItem {
             name: at("f".to_string(), 4, 4),
             args: vec![
-                (
-                    at("a".to_string(), 6, 6),
-                    None,
-                    ty(ParsedTypeEnum::Integer, 9, 11)
-                ),
-                (
-                    at("b".to_string(), 14, 14),
-                    None,
-                    ty(ParsedTypeEnum::Char, 17, 20)
-                ),
+                (at("a".to_string(), 6, 6), None, ty(BasicType::I64, 9, 11)),
+                (at("b".to_string(), 14, 14), None, ty(BasicType::U8, 17, 18)),
             ],
-            ret_ty: ty(ParsedTypeEnum::Void, 26, 29),
-            body: empty_block(31),
+            ret_ty: ty(BasicType::Void, 24, 27),
+            body: empty_block(29),
         })
     );
 }
@@ -84,23 +76,23 @@ fn test_fn_item_errors() {
         ),
         ("fn ()", at(Token::LeftParen, 4, 4), label("identifier")),
         ("fn f ->", at(Token::Arrow, 6, 7), token(Token::LeftParen)),
-        ("fn f(int)", at(Token::Int, 6, 8), label("identifier")),
-        ("fn f(a int)", at(Token::Int, 8, 10), token(Token::Colon)),
+        ("fn f(i64)", at(Token::I64, 6, 8), label("identifier")),
+        ("fn f(a i64)", at(Token::I64, 8, 10), token(Token::Colon)),
         ("fn f(a:)", at(Token::RightParen, 8, 8), label("type")),
         (
-            "fn f(a: int ->",
+            "fn f(a: i64 ->",
             at(Token::Arrow, 13, 14),
             token(Token::Comma),
         ),
         (
-            "fn f(a: int ->",
+            "fn f(a: i64 ->",
             at(Token::Arrow, 13, 14),
             token(Token::RightParen),
         ),
-        ("fn f() int", at(Token::Int, 8, 10), token(Token::Arrow)),
+        ("fn f() i64", at(Token::I64, 8, 10), token(Token::Arrow)),
         ("fn f() -> {}", at(Token::LeftCurly, 11, 11), label("type")),
         (
-            "fn f() -> int;",
+            "fn f() -> i64;",
             at(Token::Semicolon, 14, 14),
             label("block"),
         ),

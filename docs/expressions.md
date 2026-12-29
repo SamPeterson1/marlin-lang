@@ -1,7 +1,7 @@
 # Expressions
 
 An expression is a [primitive](expression-primitives.md), or a combination of expressions using the
-operators on this page, such as `-a + 4 * 2`, `0 <= b and b < 10` or `*p = (a + b) * 2`.
+operators on this page, such as `-a + 4i64 * 2i64`, `0i64 <= b and b < 10i64` or `*p = (a + b) * 2i64`.
 
 Operands are evaluated from left to right.
 
@@ -13,6 +13,7 @@ From the tightest binding to the loosest:
 | --- | --- | --- |
 | `a[b]` | Index | Left |
 | `-a` `~a` `!a` `*a` `&a` | Negation, bitwise not, logical not, dereference, address | |
+| `a as T` | [Cast](#casts) | Left |
 | `*` `/` `%` | Multiplication, division, remainder | Left |
 | `+` `-` | Addition, subtraction | Left |
 | `<<` `>>` | Shifts | Left |
@@ -46,14 +47,14 @@ Only lvalues can be assigned to or have their address taken with the `&` operato
 | `a % b` | The remainder of `a / b` |
 | `-a` | The negation of `a` |
 
-The operands can be `int`, `char` or `double`. Both must have the same type, which is also the type
-of the result. `+` can also be used for [pointer arithmetic](#pointer-arithmetic).
+The operands can be any integer or float type, but `-a` does not take an unsigned one. Both must
+have the same type, which is also the type of the result. `+` can also be used for [pointer arithmetic](#pointer-arithmetic).
 
-For example, `7 / 2` is 3, `7 % 2` is 1 and `7.0 / 2.0` is 3.5.
+For example, `7i64 / 2i64` is 3, `7i64 % 2i64` is 1 and `7.0f64 / 2.0f64` is 3.5.
 
-`int` and `char` arithmetic is signed, and wraps around on overflow. Their division rounds toward
+Integer arithmetic wraps around on overflow. Integer division rounds toward
 zero, and dividing them by zero is undefined. The result of `%` has the sign of the left operand, so
-`-7 % 2` is -1.
+`-7i64 % 2i64` is -1.
 
 ## Bitwise operators
 
@@ -64,10 +65,10 @@ zero, and dividing them by zero is undefined. The result of `%` has the sign of 
 | `a ^ b` | The bits that are set in only one of `a` and `b` |
 | `~a` | `a` with every bit flipped |
 
-The operands can be `int` or `char`, and those of `&`, `|` and `^` can also be `bool`. Both must
+The operands can be any integer type, and those of `&`, `|` and `^` can also be `bool`. Both must
 have the same type, which is also the type of the result.
 
-For example, `6 & 3` is 2, `6 | 3` is 7, `6 ^ 3` is 5 and `~0` is -1.
+For example, `6i64 & 3i64` is 2, `6i64 | 3i64` is 7, `6i64 ^ 3i64` is 5 and `~0i64` is -1.
 
 ## Shifts
 
@@ -76,13 +77,14 @@ For example, `6 & 3` is 2, `6 | 3` is 7, `6 ^ 3` is 5 and `~0` is -1.
 | `a << b` | The bits of `a` moved left by `b` |
 | `a >> b` | The bits of `a` moved right by `b` |
 
-The operands can be `int` or `char`. Both must have the same type, which is also the type of the
+The operands can be any integer type. Both must have the same type, which is also the type of the
 result.
 
-For example, `1 << 3` is 8 and `-8 >> 1` is -4.
+For example, `1i64 << 3i64` is 8 and `-8i64 >> 1i64` is -4.
 
-`<<` fills with zeros, and `>>` copies the sign bit. Shifting by a negative amount, or by at least
-the width of the type (64 for `int`, 8 for `char`), is undefined.
+`<<` fills with zeros. `>>` fills with zeros if the type is unsigned, and copies the sign bit if it is signed.
+Shifting by a negative amount, or by at least the width of the type (such as 64 for `i64`, or 8 for `u8`), is
+undefined.
 
 ## Comparisons
 
@@ -95,12 +97,12 @@ the width of the type (64 for `int`, 8 for `char`), is undefined.
 | `a > b` | `a` is greater than `b` |
 | `a >= b` | `a` is greater than or equal to `b` |
 
-The operands can be `int`, `char` or `double`, and those of `==` and `!=` can also be `bool`. Both
+The operands can be any integer or float type, and those of `==` and `!=` can also be `bool`. Both
 must have the same type. The result is a `bool`. Pointers can't be compared.
 
-For example, `1 < 2` is `true` and `'a' == 'b'` is `false`.
+For example, `1i64 < 2i64` is `true` and `'a' == 'b'` is `false`.
 
-`char` is compared as a signed number. Every comparison where an operand is NaN is `false`,
+Every comparison where an operand is NaN is `false`,
 including `!=`.
 
 ## Logical operators
@@ -114,7 +116,7 @@ including `!=`.
 The operands must be `bool`, and so is the result.
 
 `and` evaluates its right operand only if the left one is `true`, and `or` only if the left one is
-`false`. For example, `n != 0 and 10 / n > 2` never divides by zero. The bitwise operators `&` and
+`false`. For example, `n != 0i64 and 10i64 / n > 2i64` never divides by zero. The bitwise operators `&` and
 `|` give the same results on `bool`, but always evaluate both operands.
 
 ## Address and dereference
@@ -127,14 +129,14 @@ The operands must be `bool`, and so is the result.
 The operand of `&` must be an [lvalue](#lvalues). If its type is `T`, the result is a `T*`. The
 operand of `*` must be a pointer. If its type is `T*`, the result is a `T`.
 
-For example, if `x` is an `int` and `p` is `&x`, then `*p = 2` changes `x` to 2.
+For example, if `x` is an `i64` and `p` is `&x`, then `*p = 2i64` changes `x` to 2.
 
 ## Pointer arithmetic
 
-`p + n` is the pointer `p` moved forward by `n` elements. If `p` is a `T*`, `n` must be an `int`,
+`p + n` is the pointer `p` moved forward by `n` elements. If `p` is a `T*`, `n` must be an `i64`,
 and the result is a `T*`.
 
-For example, if `p` points to the first of three `int`s, `p + 2` points to the last one.
+For example, if `p` points to the first of three `i64`s, `p + 2` points to the last one.
 
 The pointer must be on the left of the `+`. There is no pointer subtraction, but `n` can be
 negative.
@@ -142,20 +144,34 @@ negative.
 ## Indexing
 
 `p[n]` is the lvalue that is `n` elements after the one `p` points to. It is the same as `*(p + n)`,
-so `p` must be a pointer and `n` must be an `int`.
+so `p` must be a pointer and `n` must be an `i64`.
 
-For example, if `p` points to the first of three `int`s, `p[0]` is the first one and `p[2]` is the
+For example, if `p` points to the first of three `i64`s, `p[0i64]` is the first one and `p[2i64]` is the
 last.
 
-Indexing binds tighter than the operators that go before their operand, so `*p[1]` is `*(p[1])` and
-`&p[1]` is `&(p[1])`.
+Indexing binds tighter than the operators that go before their operand, so `*p[1i64]` is `*(p[1i64])` and
+`&p[1i64]` is `&(p[1i64])`.
+
+## Casts
+
+`x as T` converts `x` to the type `T`. It is never an lvalue. These are the only casts:
+
+- The integer types, `f32` and `f64` convert to each other.
+  - Between integers, a narrower result keeps only the low bits. A wider one has the same value,
+    except that a negative number becomes a large one in an unsigned type: `-1i64 as u32` is `0xffffffff`.
+  - To `f32` or `f64`, the result is the nearest one.
+  - From `f32` or `f64` to an integer, it is rounded toward zero, and if it does not fit in the integer type, the result is the nearest
+    integer that does, or `0` for a NaN.
+- An integer converts to any pointer type, and any pointer to an integer, which is its address. Nothing checks
+  that the pointer is valid.
+- A pointer to an array, `*[N]T`, converts to a pointer to a slice, `*[]T`.
 
 ## Assignment
 
 Assignment stores the value of the right side in the [lvalue](#lvalues) on the left. Both sides must
 have the same type. The lvalue is evaluated first.
 
-The value of an assignment is the value that was stored, so assignments can be chained: `a = b = 4`
+The value of an assignment is the value that was stored, so assignments can be chained: `a = b = 4i64`
 stores 4 in both `a` and `b`.
 
 There are no compound assignment operators, such as `+=`.

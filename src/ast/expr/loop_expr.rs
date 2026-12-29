@@ -34,6 +34,7 @@ use crate::ast::statement::Statement;
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
 use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -50,9 +51,12 @@ pub struct LoopExpr {
     /// The loop body. It is the loop's block itself, not a block of its own, so a `result` in it exits
     /// the loop.
     pub body: SimpleSpanned<BlockExpr, Position>,
+    /// The `else` block of a `while`, if any: run when the loop ends because its condition is false, not
+    /// because of a `result`. Always `None` for a `loop`.
+    pub otherwise: Option<SimpleSpanned<BlockExpr, Position>>,
     /// Filled in by the type checker: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------
@@ -66,29 +70,39 @@ pub struct LoopExpr {
 impl LoopExpr {
     /// Parses a `while` or `loop` loop.
     ///
-    /// LoopExpr = "while" Expr BlockExpr
+    /// LoopExpr = "while" Expr BlockExpr ( "else" BlockExpr )?
     ///          | "loop" BlockExpr ;
     ///
     /// # Arguments
-    /// - `statement`: the statement parser, for the statements inside the body.
+    /// - `statement`: the statement parser, for the statements inside the blocks.
     /// - `expr`: the expression parser, for a `while` condition.
     pub fn parser<'src, I: TokenIter<'src>>(
         statement: parser!(Statement),
         expr: parser!(Expr),
     ) -> parser!(Self) {
-        let body = BlockExpr::parser(statement.clone())
+        let block = BlockExpr::parser(statement.clone())
             .spanned()
             .boxed();
 
         let while_loop = just(Token::While)
             .ignore_then(expr.map(Box::new).spanned())
-            .then(body.clone())
-            .map(|(condition, body)| Self { condition: Some(condition), body, ty: None })
+            .then(block.clone())
+            .then(
+                just(Token::Else)
+                    .ignore_then(block.clone())
+                    .or_not(),
+            )
+            .map(|((condition, body), otherwise)| Self {
+                condition: Some(condition),
+                body,
+                otherwise,
+                ty: None,
+            })
             .labelled("while loop");
 
         let infinite_loop = just(Token::Loop)
-            .ignore_then(body)
-            .map(|body| Self { condition: None, body, ty: None })
+            .ignore_then(block)
+            .map(|body| Self { condition: None, body, otherwise: None, ty: None })
             .labelled("infinite loop");
 
         choice((while_loop, infinite_loop))
@@ -100,17 +114,21 @@ impl LoopExpr {
     /// How often a random loop is a `while` instead of a `loop`.
     const WHILE_PROBABILITY: f64 = 0.5;
 
+    /// How often a random `while` has an `else`.
+    const ELSE_PROBABILITY: f64 = 0.5;
+
     /// Generates a random loop.
     ///
     /// # Arguments
     /// - `rng`: the source of randomness.
     /// - `depth`: how deeply the expressions in it may nest.
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
+        let is_while = rng.random_bool(Self::WHILE_PROBABILITY);
+        let has_else = is_while && rng.random_bool(Self::ELSE_PROBABILITY);
         Self {
-            condition: rng
-                .random_bool(Self::WHILE_PROBABILITY)
-                .then(|| zero_spanned(Box::new(Expr::random(rng, depth)))),
+            condition: is_while.then(|| zero_spanned(Box::new(Expr::random(rng, depth)))),
             body: zero_spanned(BlockExpr::random(rng, depth)),
+            otherwise: has_else.then(|| zero_spanned(BlockExpr::random(rng, depth))),
             ty: None,
         }
     }
@@ -128,6 +146,10 @@ impl LoopExpr {
             None => tokens.push(Token::Loop),
         }
         self.body.inner.into_tokens(tokens);
+        if let Some(otherwise) = self.otherwise {
+            tokens.push(Token::Else);
+            otherwise.inner.into_tokens(tokens);
+        }
     }
 }
 

@@ -12,7 +12,7 @@ a [block](expression-primitives.md#blocks) that is its body. Each parameter is a
 parameters are separated by commas.
 
 ```
-fn add(a: int, b: int) -> int {
+fn add(a: i64, b: i64) -> i64 {
     result a + b;
 }
 
@@ -45,8 +45,8 @@ of the body must equal the return type:
 one `!` for each block in between:
 
 ```
-fn abs(n: int) -> int {
-    if n < 0 {
+fn abs(n: i64) -> i64 {
+    if n < 0i64 {
         result! -n;
     };
     result n;
@@ -58,16 +58,27 @@ fn abs(n: int) -> int {
 A program must define `main`, where execution starts:
 
 ```
-fn main() -> int {
-    result 0;
+fn main() -> i32 {
+    result 0i32;
 }
 ```
 
 The value it returns is the exit status of the process.
+
 ## `putchar`
 
 ```text
-fn putchar(c: char) -> void
+fn putchar(c: u8) -> void
 ```
 
-`putchar` writes one byte to standard output. It is the only built-in function.
+`putchar` writes one byte to standard output. It is a built-in function.
+
+## `getchar`
+
+```text
+fn getchar() -> i32
+```
+
+`getchar` reads one byte from standard input, waiting for it if necessary. It yields
+the byte as a number from `0` to `255`, or `-1` at the end of the input. A terminal only sends a line once
+Enter is pressed. It is a built-in function, but it is not available when compiling for VisionVX.

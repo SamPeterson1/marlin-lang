@@ -38,6 +38,9 @@ use crate::ast::TokenIter;
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
 use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
+use crate::lexer::FloatSuffix;
+use crate::lexer::IntSuffix;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -50,10 +53,9 @@ use crate::lexer::Token;
 #[cfg_attr(test, derive(EnumDiscriminants))]
 #[cfg_attr(test, strum_discriminants(name(LiteralKind), derive(VariantArray)))]
 pub enum Literal {
-    Int(u64),
-    Double(NotNan<f64>),
+    Int(u64, IntSuffix),
+    Float(NotNan<f64>, FloatSuffix),
     Bool(bool),
-    Char(char),
     String(String),
 }
 
@@ -65,7 +67,7 @@ pub struct LiteralExpr {
     pub value: SimpleSpanned<Literal, Position>,
     /// Filled in by the type checker: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------
@@ -79,13 +81,14 @@ pub struct LiteralExpr {
 impl LiteralExpr {
     /// Parses a literal.
     ///
-    /// LiteralExpr = IntLiteral | DoubleLiteral | BoolLiteral | CharLiteral | StringLiteral ;
+    /// An integer literal needs a suffix here, which gives its type.
+    ///
+    /// LiteralExpr = IntLiteral | FloatLiteral | BoolLiteral | StringLiteral ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         select! {
-            Token::IntLiteral(value) => Literal::Int(value),
-            Token::DoubleLiteral(value) => Literal::Double(value),
+            Token::IntLiteral((value, Some(suffix))) => Literal::Int(value, suffix),
+            Token::FloatLiteral((value, suffix)) => Literal::Float(value, suffix),
             Token::BoolLiteral(value) => Literal::Bool(value),
-            Token::CharLiteral(value) => Literal::Char(value),
             Token::StringLiteral(value) => Literal::String(value),
         }
         .spanned()
@@ -108,10 +111,14 @@ impl Literal {
             .choose(rng)
             .unwrap()
         {
-            LiteralKind::Int => Self::Int(rng.random()),
-            LiteralKind::Double => Self::Double(NotNan::new(rng.random()).unwrap()),
+            LiteralKind::Int => Self::Int(rng.random(), *IntSuffix::VARIANTS.choose(rng).unwrap()),
+            LiteralKind::Float => Self::Float(
+                NotNan::new(rng.random()).unwrap(),
+                *FloatSuffix::VARIANTS
+                    .choose(rng)
+                    .unwrap(),
+            ),
             LiteralKind::Bool => Self::Bool(rng.random()),
-            LiteralKind::Char => Self::Char(rng.random()),
             LiteralKind::String => Self::String(
                 (0..rng.random_range(0..=Self::MAX_STRING_LENGTH))
                     .map(|_| rng.random::<char>())
@@ -126,10 +133,9 @@ impl Literal {
     /// - `tokens`: the list to append to.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         tokens.push(match self {
-            Self::Int(value) => Token::IntLiteral(value),
-            Self::Double(value) => Token::DoubleLiteral(value),
+            Self::Int(value, suffix) => Token::IntLiteral((value, Some(suffix))),
+            Self::Float(value, suffix) => Token::FloatLiteral((value, suffix)),
             Self::Bool(value) => Token::BoolLiteral(value),
-            Self::Char(value) => Token::CharLiteral(value),
             Self::String(value) => Token::StringLiteral(value),
         });
     }

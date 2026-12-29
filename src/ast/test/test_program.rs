@@ -18,8 +18,8 @@
 // Imports
 // -----------------------------------------------------------------------------
 
+use super::BasicType;
 use super::FnItem;
-use super::ParsedTypeEnum;
 use super::Program;
 use super::ProgramItem;
 use crate::ast::test_utils::assert_error;
@@ -48,7 +48,7 @@ fn test_program() {
         let item = FnItem {
             name: at(name.to_string(), start + 3, start + 3),
             args: vec![],
-            ret_ty: ty(ParsedTypeEnum::Integer, start + 10, start + 12),
+            ret_ty: ty(BasicType::I64, start + 10, start + 12),
             body: empty_block(start + 14),
         };
         at(ProgramItem::Fn(item), start, start + 15)
@@ -56,7 +56,7 @@ fn test_program() {
 
     assert_eq!(parse(Program::parser(), ""), Ok(Program { items: vec![] }));
     assert_eq!(
-        parse(Program::parser(), "fn f() -> int {} fn g() -> int {}"),
+        parse(Program::parser(), "fn f() -> i64 {} fn g() -> i64 {}"),
         Ok(Program { items: vec![item("f", 1), item("g", 18)] })
     );
 }

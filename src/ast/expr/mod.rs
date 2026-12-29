@@ -14,7 +14,6 @@
 // Modules
 // -----------------------------------------------------------------------------
 
-mod alloc_expr;
 mod block_expr;
 mod call_expr;
 mod if_expr;
@@ -26,7 +25,6 @@ mod var_expr;
 // Imports
 // -----------------------------------------------------------------------------
 
-pub use alloc_expr::AllocExpr;
 pub use block_expr::BlockExpr;
 pub use call_expr::CallExpr;
 pub use if_expr::IfExpr;
@@ -54,12 +52,14 @@ use strum::EnumDiscriminants;
 #[cfg(test)]
 use strum::VariantArray;
 
+use crate::ast::ParsedType;
 use crate::ast::TokenIter;
 use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
 use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -89,7 +89,6 @@ pub enum BinaryOperator {
     Modulo,
     LeftShift,
     RightShift,
-    Index,
 }
 
 /// AST node for a binary expression.
@@ -104,7 +103,7 @@ pub struct BinaryExpr {
     pub right: SimpleSpanned<Box<Expr>, Position>,
     /// Filled in by the type checker: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
 }
 
 /// A unary operator.
@@ -128,7 +127,33 @@ pub struct UnaryExpr {
     pub expr: SimpleSpanned<Box<Expr>, Position>,
     /// Filled in by the type checker: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
+}
+
+/// AST node for an index expression.
+#[derive(Clone, Debug, Educe)]
+#[educe(PartialEq)]
+pub struct IndexExpr {
+    /// The expression being indexed.
+    pub base: SimpleSpanned<Box<Expr>, Position>,
+    /// The expression in the brackets.
+    pub index: SimpleSpanned<Box<Expr>, Position>,
+    /// Filled in by the type checker: the type of this expression.
+    #[educe(PartialEq(method(unfilled)))]
+    pub ty: Option<Ty>,
+}
+
+/// AST node for a cast expression.
+#[derive(Clone, Debug, Educe)]
+#[educe(PartialEq)]
+pub struct CastExpr {
+    /// The value to cast.
+    pub expr: SimpleSpanned<Box<Expr>, Position>,
+    /// The type to cast it to.
+    pub cast_ty: SimpleSpanned<ParsedType, Position>,
+    /// Filled in by the type checker: the type of this expression.
+    #[educe(PartialEq(method(unfilled)))]
+    pub ty: Option<Ty>,
 }
 
 /// AST node for an assignment expression.
@@ -141,7 +166,7 @@ pub struct AssignmentExpr {
     pub expr: SimpleSpanned<Box<Expr>, Position>,
     /// Filled in by the type checker: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
 }
 
 /// AST node for an expression.
@@ -152,6 +177,8 @@ pub enum Expr {
     Assignment(SimpleSpanned<AssignmentExpr, Position>),
     Binary(SimpleSpanned<BinaryExpr, Position>),
     Unary(SimpleSpanned<UnaryExpr, Position>),
+    Index(SimpleSpanned<IndexExpr, Position>),
+    Cast(SimpleSpanned<CastExpr, Position>),
     Primary(SimpleSpanned<PrimaryExpr, Position>),
 }
 
@@ -160,7 +187,6 @@ pub enum Expr {
 #[cfg_attr(test, derive(EnumDiscriminants))]
 #[cfg_attr(test, strum_discriminants(name(PrimaryExprKind), derive(VariantArray)))]
 pub enum PrimaryExpr {
-    Alloc(SimpleSpanned<AllocExpr, Position>),
     Literal(SimpleSpanned<LiteralExpr, Position>),
     Call(SimpleSpanned<CallExpr, Position>),
     Var(SimpleSpanned<VarExpr, Position>),
@@ -186,37 +212,31 @@ type FoldExtra<'src, 'b, I> = MapExtra<
 // -----------------------------------------------------------------------------
 
 #[cfg(test)]
-impl TryFrom<BinaryOperator> for Token {
-    type Error = ();
-
+impl From<BinaryOperator> for Token {
     /// Converts a binary operator to its token.
     ///
     /// # Arguments
     /// - `value`: the operator.
-    ///
-    /// # Returns
-    /// The token, or `Err` for an index, which has no single token.
-    fn try_from(value: BinaryOperator) -> Result<Self, Self::Error> {
+    fn from(value: BinaryOperator) -> Self {
         match value {
-            BinaryOperator::Plus => Ok(Token::Plus),
-            BinaryOperator::Minus => Ok(Token::Minus),
-            BinaryOperator::Times => Ok(Token::Star),
-            BinaryOperator::Divide => Ok(Token::Slash),
-            BinaryOperator::Greater => Ok(Token::Greater),
-            BinaryOperator::GreaterEqual => Ok(Token::GreaterEqual),
-            BinaryOperator::Less => Ok(Token::Less),
-            BinaryOperator::LessEqual => Ok(Token::LessEqual),
-            BinaryOperator::Equal => Ok(Token::Equal),
-            BinaryOperator::NotEqual => Ok(Token::NotEqual),
-            BinaryOperator::And => Ok(Token::And),
-            BinaryOperator::Or => Ok(Token::Or),
-            BinaryOperator::BitwiseOr => Ok(Token::Bar),
-            BinaryOperator::BitwiseAnd => Ok(Token::Ampersand),
-            BinaryOperator::BitwiseXor => Ok(Token::Carat),
-            BinaryOperator::Modulo => Ok(Token::Percentage),
-            BinaryOperator::LeftShift => Ok(Token::LeftShift),
-            BinaryOperator::RightShift => Ok(Token::RightShift),
-            BinaryOperator::Index => Err(()),
+            BinaryOperator::Plus => Token::Plus,
+            BinaryOperator::Minus => Token::Minus,
+            BinaryOperator::Times => Token::Star,
+            BinaryOperator::Divide => Token::Slash,
+            BinaryOperator::Greater => Token::Greater,
+            BinaryOperator::GreaterEqual => Token::GreaterEqual,
+            BinaryOperator::Less => Token::Less,
+            BinaryOperator::LessEqual => Token::LessEqual,
+            BinaryOperator::Equal => Token::Equal,
+            BinaryOperator::NotEqual => Token::NotEqual,
+            BinaryOperator::And => Token::And,
+            BinaryOperator::Or => Token::Or,
+            BinaryOperator::BitwiseOr => Token::Bar,
+            BinaryOperator::BitwiseAnd => Token::Ampersand,
+            BinaryOperator::BitwiseXor => Token::Carat,
+            BinaryOperator::Modulo => Token::Percentage,
+            BinaryOperator::LeftShift => Token::LeftShift,
+            BinaryOperator::RightShift => Token::RightShift,
         }
     }
 }
@@ -302,26 +322,38 @@ impl Expr {
 
     /// Builds the node for an index, for the pratt parser in `parser`.
     ///
-    /// `a[i]` is a binary `Index` of `a` by `i`, with the brackets as the operator's span.
-    ///
     /// # Arguments
     /// - `base`: the expression being indexed.
-    /// - `index`: the expression in the brackets, inside the span of the brackets.
+    /// - `index`: the expression in the brackets.
     /// - `extra`: gives the span of the whole expression.
     fn fold_index<'src, I: TokenIter<'src>>(
         base: SimpleSpanned<Box<Expr>, Position>,
-        index: SimpleSpanned<SimpleSpanned<Box<Expr>, Position>, Position>,
+        index: SimpleSpanned<Box<Expr>, Position>,
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let binary = BinaryExpr {
-            left: base,
-            operator: Spanned { inner: BinaryOperator::Index, span: index.span },
-            right: index.inner,
-            ty: None,
-        };
+        let index = IndexExpr { base, index, ty: None };
         Spanned {
-            inner: Box::new(Expr::Binary(Spanned { inner: binary, span })),
+            inner: Box::new(Expr::Index(Spanned { inner: index, span })),
+            span,
+        }
+    }
+
+    /// Builds the node for a cast, for the pratt parser in `parser`.
+    ///
+    /// # Arguments
+    /// - `expr`: the expression being cast.
+    /// - `cast_ty`: the type after the `as`.
+    /// - `extra`: gives the span of the whole expression.
+    fn fold_cast<'src, I: TokenIter<'src>>(
+        expr: SimpleSpanned<Box<Expr>, Position>,
+        cast_ty: SimpleSpanned<ParsedType, Position>,
+        extra: &mut FoldExtra<'src, '_, I>,
+    ) -> SimpleSpanned<Box<Expr>, Position> {
+        let span = extra.span();
+        let cast = CastExpr { expr, cast_ty, ty: None };
+        Spanned {
+            inner: Box::new(Expr::Cast(Spanned { inner: cast, span })),
             span,
         }
     }
@@ -339,7 +371,8 @@ impl Expr {
     /// comparison = shift ( ( "<" | "<=" | ">" | ">=" ) shift )* ;
     /// shift      = sum ( ( "<<" | ">>" ) sum )* ;
     /// sum        = product ( ( "+" | "-" ) product )* ;
-    /// product    = unary ( ( "*" | "/" | "%" ) unary )* ;
+    /// product    = cast ( ( "*" | "/" | "%" ) cast )* ;
+    /// cast       = unary ( "as" ParsedType ( "[" Expr "]" )* )* ;
     /// unary      = ( "*" | "&" | "!" | "-" | "~" )* index ;
     /// index      = PrimaryExpr ( "[" Expr "]" )* ;
     ///
@@ -446,8 +479,13 @@ impl Expr {
                         .spanned(),
                         Self::fold_binary,
                     ),
-                    prefix(
+                    postfix(
                         11,
+                        just(Token::As).ignore_then(ParsedType::parser().spanned()),
+                        Self::fold_cast,
+                    ),
+                    prefix(
+                        12,
                         select! {
                             Token::Star => UnaryOperator::Deref,
                             Token::Ampersand => UnaryOperator::AddressOf,
@@ -460,11 +498,10 @@ impl Expr {
                         Self::fold_unary_prefix,
                     ),
                     postfix(
-                        12,
+                        13,
                         expr.map(Box::new)
                             .spanned()
-                            .delimited_by(just(Token::LeftSquare), just(Token::RightSquare))
-                            .spanned(),
+                            .delimited_by(just(Token::LeftSquare), just(Token::RightSquare)),
                         Self::fold_index,
                     ),
                 ))
@@ -478,7 +515,7 @@ impl PrimaryExpr {
     ///
     /// The alternatives are tried in order, so `f(x)` is a call, not a var.
     ///
-    /// PrimaryExpr = LoopExpr | IfExpr | BlockExpr | AllocExpr | LiteralExpr | CallExpr | VarExpr | "(" Expr ")" ;
+    /// PrimaryExpr = LoopExpr | IfExpr | BlockExpr | LiteralExpr | CallExpr | VarExpr | "(" Expr ")" ;
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside loops, `if`s and blocks.
@@ -497,9 +534,6 @@ impl PrimaryExpr {
             BlockExpr::parser(statement)
                 .spanned()
                 .map(Self::Block),
-            AllocExpr::parser()
-                .spanned()
-                .map(Self::Alloc),
             LiteralExpr::parser()
                 .spanned()
                 .map(Self::Literal),
@@ -540,7 +574,6 @@ impl BinaryOperator {
             Self::LeftShift | Self::RightShift => 8,
             Self::Plus | Self::Minus => 9,
             Self::Times | Self::Divide | Self::Modulo => 10,
-            Self::Index => 12,
         }
     }
 }
@@ -555,15 +588,11 @@ impl BinaryExpr {
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
         let operator = BinaryOperator::random(rng);
         let precedence = operator.precedence();
-        // left-associative, so only the left operand can be at the same level without parentheses
-        let right_min = match operator {
-            BinaryOperator::Index => 0,
-            _ => precedence + 1,
-        };
         Self {
+            // left-associative, so only the left operand can be at the same level without parentheses
             left: Expr::random_operand(rng, depth, precedence),
             operator: zero_spanned(operator),
-            right: Expr::random_operand(rng, depth, right_min),
+            right: Expr::random_operand(rng, depth, precedence + 1),
             ty: None,
         }
     }
@@ -574,17 +603,8 @@ impl BinaryExpr {
     /// - `tokens`: the list to append to.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         self.left.inner.into_tokens(tokens);
-        match self.operator.inner {
-            BinaryOperator::Index => {
-                tokens.push(Token::LeftSquare);
-                self.right.inner.into_tokens(tokens);
-                tokens.push(Token::RightSquare);
-            }
-            operator => {
-                tokens.push(operator.try_into().unwrap());
-                self.right.inner.into_tokens(tokens);
-            }
-        }
+        tokens.push(self.operator.inner.into());
+        self.right.inner.into_tokens(tokens);
     }
 }
 
@@ -609,7 +629,7 @@ impl UnaryExpr {
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
         Self {
             operator: zero_spanned(UnaryOperator::random(rng)),
-            expr: Expr::random_operand(rng, depth, 11),
+            expr: Expr::random_operand(rng, depth, 12),
             ty: None,
         }
     }
@@ -621,6 +641,60 @@ impl UnaryExpr {
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         tokens.push(self.operator.inner.into());
         self.expr.inner.into_tokens(tokens);
+    }
+}
+
+#[cfg(test)]
+impl IndexExpr {
+    /// Generates a random index.
+    ///
+    /// # Arguments
+    /// - `rng`: the source of randomness.
+    /// - `depth`: how deeply the expressions in it may nest.
+    pub fn random(rng: &mut StdRng, depth: u32) -> Self {
+        Self {
+            base: Expr::random_operand(rng, depth, 13),
+            // the brackets delimit it, so it never needs parentheses
+            index: Expr::random_operand(rng, depth, 0),
+            ty: None,
+        }
+    }
+
+    /// Appends the tokens of the index.
+    ///
+    /// # Arguments
+    /// - `tokens`: the list to append to.
+    pub fn into_tokens(self, tokens: &mut Vec<Token>) {
+        self.base.inner.into_tokens(tokens);
+        tokens.push(Token::LeftSquare);
+        self.index.inner.into_tokens(tokens);
+        tokens.push(Token::RightSquare);
+    }
+}
+
+#[cfg(test)]
+impl CastExpr {
+    /// Generates a random cast.
+    ///
+    /// # Arguments
+    /// - `rng`: the source of randomness.
+    /// - `depth`: how deeply the expressions in it may nest.
+    pub fn random(rng: &mut StdRng, depth: u32) -> Self {
+        Self {
+            expr: Expr::random_operand(rng, depth, 11),
+            cast_ty: zero_spanned(ParsedType::random(rng)),
+            ty: None,
+        }
+    }
+
+    /// Appends the tokens of the cast.
+    ///
+    /// # Arguments
+    /// - `tokens`: the list to append to.
+    pub fn into_tokens(self, tokens: &mut Vec<Token>) {
+        self.expr.inner.into_tokens(tokens);
+        tokens.push(Token::As);
+        self.cast_ty.inner.into_tokens(tokens);
     }
 }
 
@@ -669,6 +743,8 @@ impl Expr {
             }
             ExprKind::Binary => Self::Binary(zero_spanned(BinaryExpr::random(rng, inner))),
             ExprKind::Unary => Self::Unary(zero_spanned(UnaryExpr::random(rng, inner))),
+            ExprKind::Index => Self::Index(zero_spanned(IndexExpr::random(rng, inner))),
+            ExprKind::Cast => Self::Cast(zero_spanned(CastExpr::random(rng, inner))),
             ExprKind::Primary => Self::Primary(zero_spanned(PrimaryExpr::random(rng, inner))),
         }
     }
@@ -714,6 +790,8 @@ impl Expr {
             Self::Assignment(assignment) => assignment.inner.into_tokens(tokens),
             Self::Binary(binary) => binary.inner.into_tokens(tokens),
             Self::Unary(unary) => unary.inner.into_tokens(tokens),
+            Self::Index(index) => index.inner.into_tokens(tokens),
+            Self::Cast(cast) => cast.inner.into_tokens(tokens),
             Self::Primary(primary) => primary.inner.into_tokens(tokens),
         }
     }
@@ -725,8 +803,10 @@ impl Expr {
         match self {
             Self::Assignment(_) => 0,
             Self::Binary(binary) => binary.operator.precedence(),
-            Self::Unary(_) => 11,
-            Self::Primary(_) => 13,
+            Self::Cast(_) => 11,
+            Self::Unary(_) => 12,
+            Self::Index(_) => 13,
+            Self::Primary(_) => 14,
         }
     }
 }
@@ -736,7 +816,7 @@ impl PrimaryExprKind {
     /// Whether this kind of expression has no expressions or statements inside it.
     fn is_leaf(self) -> bool {
         match self {
-            Self::Alloc | Self::Literal | Self::Var => true,
+            Self::Literal | Self::Var => true,
             Self::Call | Self::Parens | Self::Loop | Self::If | Self::Block => false,
         }
     }
@@ -756,7 +836,6 @@ impl PrimaryExpr {
             .choose(rng)
             .unwrap();
         match kind {
-            PrimaryExprKind::Alloc => Self::Alloc(zero_spanned(AllocExpr::random(rng))),
             PrimaryExprKind::Literal => Self::Literal(zero_spanned(LiteralExpr::random(rng))),
             PrimaryExprKind::Call => Self::Call(zero_spanned(CallExpr::random(rng, depth))),
             PrimaryExprKind::Var => Self::Var(zero_spanned(VarExpr::random(rng))),
@@ -775,7 +854,6 @@ impl PrimaryExpr {
     /// - `tokens`: the list to append to.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         match self {
-            Self::Alloc(alloc) => alloc.inner.into_tokens(tokens),
             Self::Literal(literal) => literal.inner.into_tokens(tokens),
             Self::Call(call) => call.inner.into_tokens(tokens),
             Self::Var(var) => var.inner.into_tokens(tokens),

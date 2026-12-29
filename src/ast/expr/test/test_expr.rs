@@ -21,10 +21,13 @@
 use super::AssignmentExpr;
 use super::BinaryExpr;
 use super::BinaryOperator;
+use super::CastExpr;
 use super::Expr;
+use super::IndexExpr;
 use super::PrimaryExpr;
 use super::UnaryExpr;
 use super::UnaryOperator;
+use crate::ast::BasicType;
 use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
 use crate::ast::test_utils::boxed_var;
@@ -33,6 +36,7 @@ use crate::ast::test_utils::label;
 use crate::ast::test_utils::parse;
 use crate::ast::test_utils::statement;
 use crate::ast::test_utils::token;
+use crate::ast::test_utils::ty;
 use crate::lexer::Token;
 
 // -----------------------------------------------------------------------------
@@ -68,6 +72,9 @@ fn show(expr: &Expr) -> String {
             )
         }
         Expr::Unary(node) => format!("({:?} {})", node.operator.inner, show(&node.expr)),
+        Expr::Index(node) => format!("(Index {} {})", show(&node.base), show(&node.index)),
+        // without the type, which has no effect on the grouping
+        Expr::Cast(node) => format!("(As {})", show(&node.expr)),
         Expr::Primary(node) => match &node.inner {
             PrimaryExpr::Var(var) => var.name.inner.clone(),
             other => panic!("not a variable: {other:?}"),
@@ -107,19 +114,19 @@ fn test_expr_nodes() {
         expr: boxed_var("a", 2),
         ty: None,
     };
-    // the operator's span is the brackets and everything between them
-    let index = BinaryExpr {
-        left: boxed_var("a", 1),
-        operator: at(BinaryOperator::Index, 2, 4),
-        right: boxed_var("b", 3),
+    let cast = CastExpr {
+        expr: boxed_var("a", 1),
+        cast_ty: ty(BasicType::I64, 6, 8),
         ty: None,
     };
+    let index = IndexExpr { base: boxed_var("a", 1), index: boxed_var("b", 3), ty: None };
 
     let cases = [
         ("a = b", Expr::Assignment(at(assignment, 1, 5))),
         ("a + b", Expr::Binary(at(binary, 1, 5))),
         ("-a", Expr::Unary(at(unary, 1, 2))),
-        ("a[b]", Expr::Binary(at(index, 1, 4))),
+        ("a as i64", Expr::Cast(at(cast, 1, 8))),
+        ("a[b]", Expr::Index(at(index, 1, 4))),
     ];
 
     for (source, expected) in cases {
@@ -136,14 +143,14 @@ fn test_expr_nodes() {
 fn test_expr_precedence() {
     assert_grouping(&[
         (
-            "a = b or c and d | e ^ f & g == h < i << j + k * -l[m]",
+            "a = b or c and d | e ^ f & g == h < i << j + k * -l[m] as i64",
             "(Assign a (Or b (And c (BitwiseOr d (BitwiseXor e (BitwiseAnd f (Equal g (Less h \
-             (LeftShift i (Plus j (Times k (Negative (Index l m)))))))))))))",
+             (LeftShift i (Plus j (Times k (As (Negative (Index l m))))))))))))))",
         ),
         (
-            "-a * b + c << d < e == f & g ^ h | i and j or k = l",
+            "-a as i64 * b + c << d < e == f & g ^ h | i and j or k = l",
             "(Assign (Or (And (BitwiseOr (BitwiseXor (BitwiseAnd (Equal (Less (LeftShift (Plus \
-             (Times (Negative a) b) c) d) e) f) g) h) i) j) k) l)",
+             (Times (As (Negative a)) b) c) d) e) f) g) h) i) j) k) l)",
         ),
     ]);
 }
@@ -170,6 +177,11 @@ fn test_expr_associativity() {
             "*&!-~a",
             "(Deref (AddressOf (Not (Negative (BitwiseNot a)))))",
         ),
+        ("a as i64 as u8", "(As (As a))"),
+        // a `*` or `[` after the type is not part of it
+        ("a as i64 * b", "(Times (As a) b)"),
+        ("a as *i64[b]", "(Index (As a) b)"),
+        ("a * b as *i64[c]", "(Times a (Index (As b) c))"),
         ("a[b][c]", "(Index (Index a b) c)"),
     ]);
 }
@@ -186,6 +198,7 @@ fn test_expr_errors() {
         ("a = ;", at(Token::Semicolon, 5, 5), label("variable")),
         ("a + ;", at(Token::Semicolon, 5, 5), label("variable")),
         ("-;", at(Token::Semicolon, 2, 2), label("variable")),
+        ("a as ;", at(Token::Semicolon, 6, 6), label("type")),
         ("a[]", at(Token::RightSquare, 3, 3), label("variable")),
         (
             "a[b;",
@@ -206,8 +219,7 @@ fn test_primary_expr() {
     assert!(matches!(parse("loop {}"), Ok(PrimaryExpr::Loop(_))));
     assert!(matches!(parse("if a {}"), Ok(PrimaryExpr::If(_))));
     assert!(matches!(parse("{}"), Ok(PrimaryExpr::Block(_))));
-    assert!(matches!(parse("alloc int[3]"), Ok(PrimaryExpr::Alloc(_))));
-    assert!(matches!(parse("3"), Ok(PrimaryExpr::Literal(_))));
+    assert!(matches!(parse("3i64"), Ok(PrimaryExpr::Literal(_))));
     assert!(matches!(parse("f()"), Ok(PrimaryExpr::Call(_))));
     assert!(matches!(parse("f"), Ok(PrimaryExpr::Var(_))));
 

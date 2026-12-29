@@ -35,6 +35,7 @@ use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
 use crate::compiler::resolver::FnType;
 use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -55,7 +56,7 @@ pub struct CallExpr {
     pub args: Vec<SimpleSpanned<Box<Expr>, Position>>,
     /// Filled in by the type checker: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------

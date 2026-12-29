@@ -23,6 +23,8 @@ mod token;
 // -----------------------------------------------------------------------------
 
 pub use lex::lex;
+pub use token::FloatSuffix;
+pub use token::IntSuffix;
 pub use token::Position;
 pub use token::Token;
 #[cfg(test)]

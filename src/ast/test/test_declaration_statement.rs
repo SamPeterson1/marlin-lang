@@ -19,7 +19,7 @@
 // -----------------------------------------------------------------------------
 
 use super::DeclarationStatement;
-use crate::ast::ParsedTypeEnum;
+use crate::ast::BasicType;
 use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
 use crate::ast::test_utils::boxed_var;
@@ -45,8 +45,8 @@ use crate::lexer::Token;
 #[test]
 fn test_declaration_statement() {
     let cases = [
-        ("let int a", None),
-        ("let int a = b", Some(boxed_var("b", 13))),
+        ("let i64 a", None),
+        ("let i64 a = b", Some(boxed_var("b", 13))),
     ];
 
     for (source, expr_node) in cases {
@@ -54,7 +54,7 @@ fn test_declaration_statement() {
             parse(DeclarationStatement::parser(expr()), source),
             Ok(DeclarationStatement {
                 identifier: at("a".to_string(), 9, 9),
-                declaration_type: ty(ParsedTypeEnum::Integer, 5, 7),
+                declaration_type: ty(BasicType::I64, 5, 7),
                 expr: expr_node,
                 id: None,
             }),
@@ -66,20 +66,20 @@ fn test_declaration_statement() {
 #[test]
 fn test_declaration_statement_errors() {
     let cases = [
-        ("int a", at(Token::Int, 1, 3), token(Token::Let)),
+        ("i64 a", at(Token::I64, 1, 3), token(Token::Let)),
         ("let = b", at(Token::Assignment, 5, 5), label("type")),
         (
-            "let int = b",
+            "let i64 = b",
             at(Token::Assignment, 9, 9),
             label("identifier"),
         ),
         (
-            "let int a ;",
+            "let i64 a ;",
             at(Token::Semicolon, 11, 11),
             token(Token::Assignment),
         ),
         (
-            "let int a = ;",
+            "let i64 a = ;",
             at(Token::Semicolon, 13, 13),
             label("variable"),
         ),

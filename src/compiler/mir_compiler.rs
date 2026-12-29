@@ -19,6 +19,7 @@
 // -----------------------------------------------------------------------------
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 use inkwell::AddressSpace;
 use inkwell::FloatPredicate;
@@ -26,57 +27,46 @@ use inkwell::IntPredicate;
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
+use inkwell::intrinsics::Intrinsic;
+use inkwell::module::Linkage;
 use inkwell::module::Module;
-use inkwell::types::BasicType;
+use inkwell::types::BasicType as _;
 use inkwell::types::BasicTypeEnum;
+use inkwell::values::BasicValue as _;
 use inkwell::values::BasicValueEnum;
 use inkwell::values::FunctionValue;
 use inkwell::values::PointerValue;
-use inkwell::values::ValueKind;
 
+use crate::ast::BasicType;
+use crate::ast::Literal;
 use crate::compiler::mir::BinaryOperator;
+use crate::compiler::mir::BlockTerminator;
 use crate::compiler::mir::Instruction;
-use crate::compiler::mir::LiteralValue;
 use crate::compiler::mir::MirBlockId;
 use crate::compiler::mir::MirContext;
-use crate::compiler::mir::MirType;
-use crate::compiler::mir::MirValueId;
+use crate::compiler::mir::MirFunction;
+use crate::compiler::mir::MirLValueId;
+use crate::compiler::mir::MirRValueId;
 use crate::compiler::mir::UnaryOperator;
+use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
-/// Where Jump and Exit go for a MIR block that is currently being emitted.
-#[derive(Clone, Copy)]
-struct Target<'ctx> {
-    /// Jump (restart) branches here.
-    header: BasicBlock<'ctx>,
-    /// Exit branches here.
-    exit: BasicBlock<'ctx>,
-    /// The Block or Choice result's stack slot, which exits store to; None for the function body.
-    slot: Option<PointerValue<'ctx>>,
-}
-
-#[derive(Clone)]
-struct Function<'ctx> {
-    fn_value: FunctionValue<'ctx>,
-    entry: Option<BasicBlock<'ctx>>,
-    body: Option<BasicBlock<'ctx>>,
-    ret: Option<BasicBlock<'ctx>>,
-}
-
+/// Translates MIR to LLVM IR.
 pub struct MirCompiler<'a, 'ctx> {
     mir: &'a MirContext,
     context: &'ctx Context,
     module: Module<'ctx>,
     builder: Builder<'ctx>,
-    /// Stays at the end of the entry block, so every alloca lands there (mem2reg only promotes those).
-    alloca_builder: Builder<'ctx>,
-    functions: HashMap<String, Function<'ctx>>,
-    values: HashMap<MirValueId, BasicValueEnum<'ctx>>,
-    targets: HashMap<MirBlockId, Target<'ctx>>,
-    current_fn: Option<Function<'ctx>>,
+    functions: HashMap<String, FunctionValue<'ctx>>,
+    /// Where each lvalue is in memory.
+    lvalues: HashMap<MirLValueId, PointerValue<'ctx>>,
+    rvalues: HashMap<MirRValueId, BasicValueEnum<'ctx>>,
+    /// The LLVM block of each MIR block that has been reached so far.
+    blocks: HashMap<MirBlockId, BasicBlock<'ctx>>,
 }
 
 // -----------------------------------------------------------------------------
@@ -88,10 +78,22 @@ pub struct MirCompiler<'a, 'ctx> {
 // -----------------------------------------------------------------------------
 
 impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
-    /// Translates `function` to LLVM IR and writes it to output.ll.
+    /// Translates every function to LLVM IR, and writes it to build/output.ll.
+    ///
+    /// # Arguments
+    /// - `context`: the LLVM context to use.
+    /// - `mir`: the functions.
+    ///
+    /// # Panics
+    /// If the file can't be written, or LLVM rejects the IR.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// MirCompiler::compile(&Context::create(), ctx.mir_context);
+    /// ```
     pub fn compile(context: &'ctx Context, mir: &'a MirContext) {
         let module = context.create_module("my_module");
-        // C's takes an int, but only looks at the low byte, and our chars are i8
+        // C's takes an int, but only looks at the low byte, and ours takes a u8
         let putchar = module.add_function(
             "putchar",
             context
@@ -100,462 +102,523 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             None,
         );
 
-        let mut functions = HashMap::new();
-        functions.insert(
-            "putchar".to_string(),
-            Function { fn_value: putchar, entry: None, body: None, ret: None },
-        );
+        let getchar = module.add_function("getchar", context.i32_type().fn_type(&[], false), None);
 
         let mut compiler = Self {
             mir,
             context,
             module,
             builder: context.create_builder(),
-            alloca_builder: context.create_builder(),
-            functions,
-            values: HashMap::new(),
-            targets: HashMap::new(),
-            current_fn: None,
+            functions: HashMap::from([
+                ("putchar".to_string(), putchar),
+                ("getchar".to_string(), getchar),
+            ]),
+            lvalues: HashMap::new(),
+            rvalues: HashMap::new(),
+            blocks: HashMap::new(),
         };
 
-        for (fn_name, fn_item) in &mir.fns {
-            let mut param_types = Vec::new();
+        // in order of name, so that the same program always gives the same output
+        let fns = mir.fns();
+        let mut fns: Vec<_> = fns.iter().collect();
+        fns.sort_by_key(|(fn_name, _)| *fn_name);
 
-            for param in &fn_item.args {
-                param_types.push(
+        // all of them are declared first, so that they can call each other
+        for (fn_name, function) in &fns {
+            let param_types: Vec<_> = function
+                .args
+                .iter()
+                .map(|arg| {
                     compiler
-                        .llvm_type(compiler.mir.value(*param).ty)
-                        .into(),
-                );
-            }
-
-            let fn_type = if fn_item.ty == MirType::Void {
-                compiler
-                    .context
-                    .void_type()
-                    .fn_type(param_types.as_slice(), false)
-            } else {
-                compiler
-                    .llvm_type(fn_item.ty)
-                    .fn_type(param_types.as_slice(), false)
-            };
+                        .llvm_type(mir.lvalue(*arg).ty)
+                        .into()
+                })
+                .collect();
+            let fn_type = compiler
+                .llvm_type(function.ret_ty)
+                .fn_type(&param_types, false);
+            // only main is visible to libc, so that no other name can replace one of its functions
+            let linkage = (*fn_name != "main").then_some(Linkage::Internal);
             let fn_value = compiler
                 .module
-                .add_function(&fn_name, fn_type, None);
-            let entry = compiler
-                .context
-                .append_basic_block(fn_value, "");
-            let body = compiler
-                .context
-                .append_basic_block(fn_value, "");
-            let ret = compiler
-                .context
-                .append_basic_block(fn_value, "");
-
-            compiler.functions.insert(
-                fn_name.clone(),
-                Function {
-                    fn_value,
-                    entry: Some(entry),
-                    body: Some(body),
-                    ret: Some(ret),
-                },
-            );
-        }
-
-        for (fn_name, fn_item) in &mir.fns {
-            let fn_struct = compiler
+                .add_function(fn_name, fn_type, linkage);
+            compiler
                 .functions
-                .get(fn_name)
-                .unwrap()
-                .clone();
-            compiler.current_fn = Some(fn_struct.clone());
-            compiler
-                .alloca_builder
-                .position_at_end(fn_struct.entry.unwrap());
-            compiler
-                .builder
-                .position_at_end(fn_struct.body.unwrap());
-
-            for (i, param) in fn_item.args.iter().enumerate() {
-                let arg_ptr = compiler.alloca(mir.value(*param).ty, 1);
-                compiler
-                    .builder
-                    .build_store(
-                        arg_ptr,
-                        fn_struct
-                            .fn_value
-                            .get_nth_param(i as u32)
-                            .unwrap(),
-                    )
-                    .unwrap();
-                compiler
-                    .values
-                    .insert(*param, arg_ptr.into());
-            }
-
-            for alloc in &fn_item.allocs {
-                let ptr = compiler.alloca(alloc.ty, alloc.array_len);
-                compiler
-                    .values
-                    .insert(alloc.result, ptr.into());
-            }
-
-            compiler.emit_block(
-                fn_item.body,
-                Target {
-                    header: fn_struct.body.unwrap(),
-                    exit: fn_struct.ret.unwrap(),
-                    slot: None,
-                },
-            );
-            compiler
-                .builder
-                .position_at_end(fn_struct.ret.unwrap());
-
-            if fn_item.ty != MirType::Void {
-                compiler
-                    .builder
-                    .build_return(Some(&compiler.value(fn_item.ret_val.unwrap())))
-                    .unwrap();
-            } else {
-                compiler
-                    .builder
-                    .build_return(None)
-                    .unwrap();
-            }
-
-            compiler
-                .alloca_builder
-                .build_unconditional_branch(fn_struct.body.unwrap())
-                .unwrap();
+                .insert(fn_name.to_string(), fn_value);
+        }
+        for (fn_name, function) in &fns {
+            compiler.emit_function(compiler.functions[*fn_name], function);
         }
 
         compiler
             .module
             .print_to_file("build/output.ll")
             .expect("Failed to write LLVM IR to file");
+        compiler
+            .module
+            .verify()
+            .expect("LLVM rejected build/output.ll");
     }
 
-    fn ty(&self, id: MirValueId) -> MirType {
-        self.mir.value(id).ty
-    }
-
-    fn llvm_type(&self, ty: MirType) -> BasicTypeEnum<'ctx> {
-        match ty {
-            MirType::I8 => self.context.i8_type().into(),
-            MirType::I64 => self.context.i64_type().into(),
-            MirType::I1 => self.context.bool_type().into(),
-            MirType::F64 => self.context.f64_type().into(),
-            MirType::Ptr => self
+    /// Gets the LLVM type that holds a type. Void is an empty struct, so that it can be used like any other
+    /// type.
+    ///
+    /// # Arguments
+    /// - `ty`: the type.
+    ///
+    /// # Panics
+    /// If `ty` is a slice, which has no size.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.llvm_type(u32_ty); // i32
+    /// ```
+    fn llvm_type(&self, ty: Ty) -> BasicTypeEnum<'ctx> {
+        match &*ty {
+            ResolvedType::Basic(BasicType::I32 | BasicType::U32) => self.context.i32_type().into(),
+            ResolvedType::Basic(BasicType::I64 | BasicType::U64) => self.context.i64_type().into(),
+            ResolvedType::Basic(BasicType::F32) => self.context.f32_type().into(),
+            ResolvedType::Basic(BasicType::F64) => self.context.f64_type().into(),
+            ResolvedType::Basic(BasicType::Boolean) => self.context.bool_type().into(),
+            ResolvedType::Basic(BasicType::I8 | BasicType::U8) => self.context.i8_type().into(),
+            ResolvedType::Basic(BasicType::Void) => self
+                .context
+                .struct_type(&[], false)
+                .into(),
+            ResolvedType::Ptr(_) => self
                 .context
                 .ptr_type(AddressSpace::default())
                 .into(),
-            MirType::Void => panic!("Void has no LLVM type"),
+            ResolvedType::Array(array) => self
+                .llvm_type(array.ty)
+                .array_type(u32::try_from(array.size).expect("array is too long"))
+                .into(),
+            ResolvedType::Slice(_) => {
+                panic!("a slice has no size, so it can only be used through a pointer")
+            }
         }
     }
 
-    /// The stack slot a Block or Choice's exits store `result` to; None if it is Void.
-    fn result_slot(&self, result: MirValueId) -> Option<PointerValue<'ctx>> {
-        (self.ty(result) != MirType::Void).then(|| self.alloca(self.ty(result), 1))
-    }
-
-    fn alloca(&self, ty: MirType, array_len: u32) -> PointerValue<'ctx> {
-        if array_len > 1 {
-            self.alloca_builder
-                .build_alloca(self.llvm_type(ty).array_type(array_len), "")
-                .unwrap()
-        } else {
-            self.alloca_builder
-                .build_alloca(self.llvm_type(ty), "")
-                .unwrap()
-        }
-    }
-
-    fn value(&self, id: MirValueId) -> BasicValueEnum<'ctx> {
+    /// Gets the address of an lvalue.
+    ///
+    /// # Arguments
+    /// - `id`: the lvalue.
+    ///
+    /// # Panics
+    /// If no instruction has defined it yet.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let address = self.address(load.lvalue);
+    /// ```
+    fn address(&self, id: MirLValueId) -> PointerValue<'ctx> {
         *self
-            .values
+            .lvalues
             .get(&id)
-            .expect(&format!("MIR value {:?} used before it is defined", id).to_string())
+            .unwrap_or_else(|| panic!("MIR lvalue {id:?} used before it is defined"))
     }
 
-    fn new_block(&self) -> BasicBlock<'ctx> {
-        self.context.append_basic_block(
-            self.current_fn
-                .as_ref()
-                .unwrap()
-                .fn_value,
-            "",
-        )
+    /// Gets the LLVM value of an rvalue.
+    ///
+    /// # Arguments
+    /// - `id`: the rvalue.
+    ///
+    /// # Panics
+    /// If no instruction has defined it yet.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let value = self.value(store.value);
+    /// ```
+    fn value(&self, id: MirRValueId) -> BasicValueEnum<'ctx> {
+        *self
+            .rvalues
+            .get(&id)
+            .unwrap_or_else(|| panic!("MIR rvalue {id:?} used before it is defined"))
     }
 
-    fn is_terminated(&self) -> bool {
-        self.builder
-            .get_insert_block()
-            .unwrap()
-            .get_terminator()
-            .is_some()
+    /// Gets the LLVM block of a MIR block, which is made the first time.
+    ///
+    /// # Arguments
+    /// - `fn_value`: the function the block is in.
+    /// - `id`: the MIR block.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let dest = self.block(fn_value, jump.dest);
+    /// ```
+    fn block(&mut self, fn_value: FunctionValue<'ctx>, id: MirBlockId) -> BasicBlock<'ctx> {
+        *self
+            .blocks
+            .entry(id)
+            .or_insert_with(|| {
+                self.context
+                    .append_basic_block(fn_value, "")
+            })
     }
 
-    /// Emits `id` starting at `target.header`. Falling off the end exits it.
-    fn emit_block(&mut self, id: MirBlockId, target: Target<'ctx>) {
-        self.targets.insert(id, target);
-        self.builder
-            .position_at_end(target.header);
-        self.emit_instructions(id);
-
-        // falling off the end exits without storing: the result is undefined
-        if !self.is_terminated() {
-            self.builder
-                .build_unconditional_branch(target.exit)
-                .unwrap();
-        }
-        self.targets.remove(&id);
-    }
-
-    /// Emits `id`'s instructions where the builder is, without making it a block that can be exited.
-    fn emit_instructions(&mut self, id: MirBlockId) {
-        for instruction in &self.mir.block(id).instructions {
-            self.emit_instruction(instruction);
-        }
-    }
-
-    /// Branches to `dest` if `condition` holds (always, if None), then continues in a fresh block.
-    fn emit_branch(&mut self, condition: Option<MirValueId>, dest: BasicBlock<'ctx>) {
-        let continue_block = self.new_block();
-        match condition {
-            Some(condition) => {
-                let condition = self.value(condition).into_int_value();
-                self.builder
-                    .build_conditional_branch(condition, dest, continue_block)
-                    .unwrap();
-            }
-            // nothing jumps to continue_block: it holds any (unreachable) instructions that follow
-            None => {
-                self.builder
-                    .build_unconditional_branch(dest)
-                    .unwrap();
-            }
-        }
-        self.builder
-            .position_at_end(continue_block);
-    }
-
-    /// Continues at `merge`, reading `result` from `slot` (if it has one) after every exit has stored to it.
-    fn emit_result(
-        &mut self,
-        result: MirValueId,
-        slot: Option<PointerValue<'ctx>>,
-        merge: BasicBlock<'ctx>,
-    ) {
-        self.builder.position_at_end(merge);
-        if let Some(slot) = slot {
-            let value = self
+    /// Emits a function's body.
+    ///
+    /// # Arguments
+    /// - `fn_value`: the function, which has no blocks yet.
+    /// - `function`: its MIR.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.emit_function(self.functions["main"], &mir.fns()["main"]);
+    /// ```
+    fn emit_function(&mut self, fn_value: FunctionValue<'ctx>, function: &MirFunction) {
+        // every alloca is in the entry block, because mem2reg only promotes those
+        let entry = self
+            .context
+            .append_basic_block(fn_value, "");
+        self.builder.position_at_end(entry);
+        for id in function
+            .args
+            .iter()
+            .chain(&function.variables)
+        {
+            let ty = self.llvm_type(self.mir.lvalue(*id).ty);
+            let ptr = self
                 .builder
-                .build_load(self.llvm_type(self.ty(result)), slot, "")
+                .build_alloca(ty, "")
                 .unwrap();
-            self.values.insert(result, value);
+            self.lvalues.insert(*id, ptr);
+        }
+        for (arg, param) in function
+            .args
+            .iter()
+            .zip(fn_value.get_param_iter())
+        {
+            self.builder
+                .build_store(self.address(*arg), param)
+                .unwrap();
+        }
+        let body = self.block(fn_value, function.body);
+        self.builder
+            .build_unconditional_branch(body)
+            .unwrap();
+
+        // following the jumps reaches a value's definition before its uses, and skips blocks that never run
+        let mir = self.mir;
+        let mut emitted = HashSet::new();
+        let mut pending = vec![function.body];
+        while let Some(id) = pending.pop() {
+            if !emitted.insert(id) {
+                continue;
+            }
+            let llvm_block = self.block(fn_value, id);
+            self.builder.position_at_end(llvm_block);
+
+            let block = mir.block(id);
+            for instruction in &block.instructions {
+                self.emit_instruction(instruction);
+            }
+
+            match &block.terminator {
+                BlockTerminator::Jump(jump) => {
+                    let dest = self.block(fn_value, jump.dest);
+                    self.builder
+                        .build_unconditional_branch(dest)
+                        .unwrap();
+                    pending.push(jump.dest);
+                }
+                BlockTerminator::Branch(branch) => {
+                    let condition = self
+                        .value(branch.condition)
+                        .into_int_value();
+                    let then = self.block(fn_value, branch.then);
+                    let otherwise = self.block(fn_value, branch.otherwise);
+                    self.builder
+                        .build_conditional_branch(condition, then, otherwise)
+                        .unwrap();
+                    pending.extend([branch.otherwise, branch.then]);
+                }
+                BlockTerminator::Return(ret) => {
+                    self.builder
+                        .build_return(Some(&self.value(ret.value)))
+                        .unwrap();
+                }
+            }
         }
     }
 
+    /// Emits an instruction at the end of the current block.
+    ///
+    /// # Arguments
+    /// - `instruction`: the instruction, whose operands are already defined.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// for instruction in &block.instructions {
+    ///     self.emit_instruction(instruction);
+    /// }
+    /// ```
     fn emit_instruction(&mut self, instruction: &Instruction) {
         match instruction {
             Instruction::Constant(constant) => {
-                let value: BasicValueEnum<'ctx> = match constant.literal {
-                    LiteralValue::I8(value) => self
-                        .context
-                        .i8_type()
-                        .const_int(value as u64, false)
+                let value = match &constant.literal {
+                    Literal::Int(value, _) => self
+                        .llvm_type(self.mir.rvalue(constant.result).ty)
+                        .into_int_type()
+                        .const_int(*value, false)
                         .into(),
-                    LiteralValue::I64(value) => self
-                        .context
-                        .i64_type()
-                        .const_int(value as u64, true)
+                    Literal::Float(value, _) => self
+                        .llvm_type(self.mir.rvalue(constant.result).ty)
+                        .into_float_type()
+                        .const_float(**value)
                         .into(),
-                    LiteralValue::F64(value) => self
-                        .context
-                        .f64_type()
-                        .const_float(value)
-                        .into(),
-                    LiteralValue::I1(value) => self
+                    Literal::Bool(value) => self
                         .context
                         .bool_type()
-                        .const_int(value as u64, false)
+                        .const_int(*value as u64, false)
                         .into(),
-                    LiteralValue::String(ref value) => self
-                        .builder
-                        .build_global_string_ptr(&value, "")
-                        .unwrap()
-                        .as_pointer_value()
-                        .into(),
+                    Literal::String(value) => {
+                        // the terminating 0 is added here
+                        let string = self
+                            .context
+                            .const_string(value.as_bytes(), true);
+                        let global = self
+                            .module
+                            .add_global(string.get_type(), None, "");
+                        global.set_initializer(&string);
+                        global.set_constant(true);
+                        global.set_linkage(Linkage::Private);
+                        global.as_pointer_value().into()
+                    }
                 };
-                self.values
+                self.rvalues
                     .insert(constant.result, value);
             }
 
             Instruction::Binary(binary) => {
                 let value = self.emit_binary(binary.operator, binary.left, binary.right);
-                self.values.insert(binary.result, value);
-            }
-
-            Instruction::Call(call) => {
-                let fn_value = self
-                    .functions
-                    .get(&call.fn_name)
-                    .unwrap()
-                    .fn_value;
-                let mut args = Vec::new();
-
-                for arg in &call.arguments {
-                    args.push(self.value(*arg).into());
-                }
-
-                let value = self
-                    .builder
-                    .build_call(fn_value, args.as_slice(), "")
-                    .unwrap();
-
-                match value.try_as_basic_value() {
-                    ValueKind::Basic(basic_val) => self.values.insert(call.dest, basic_val),
-                    _ => None,
-                };
+                self.rvalues
+                    .insert(binary.result, value);
             }
 
             Instruction::Unary(unary) => {
                 let operand = self.value(unary.operand);
-                let value: BasicValueEnum<'ctx> = match (unary.operator, self.ty(unary.operand)) {
-                    (UnaryOperator::Neg, MirType::F64) => self
-                        .builder
-                        .build_float_neg(operand.into_float_value(), "")
-                        .unwrap()
-                        .into(),
-                    (UnaryOperator::Neg, _) => self
+                let value = match unary.operator {
+                    UnaryOperator::Neg
+                        if self
+                            .mir
+                            .rvalue(unary.operand)
+                            .ty
+                            .is_float() =>
+                    {
+                        self.builder
+                            .build_float_neg(operand.into_float_value(), "")
+                            .unwrap()
+                            .into()
+                    }
+                    UnaryOperator::Neg => self
                         .builder
                         .build_int_neg(operand.into_int_value(), "")
                         .unwrap()
                         .into(),
-                    // bitwise on I64, logical on I1
-                    (UnaryOperator::Not, _) => self
+                    // logical on a bool, bitwise on the rest
+                    UnaryOperator::Not => self
                         .builder
                         .build_not(operand.into_int_value(), "")
                         .unwrap()
                         .into(),
                 };
-                self.values.insert(unary.result, value);
+                self.rvalues.insert(unary.result, value);
+            }
+
+            Instruction::Call(call) => {
+                let args: Vec<_> = call
+                    .arguments
+                    .iter()
+                    .map(|arg| self.value(*arg).into())
+                    .collect();
+                let returned = self
+                    .builder
+                    .build_call(self.functions[&call.fn_name], &args, "")
+                    .unwrap();
+
+                let ret_ty = self.mir.rvalue(call.dest).ty;
+                let value = if let ResolvedType::Basic(BasicType::Void) = &*ret_ty {
+                    // C's putchar returns an int, but ours returns void
+                    self.llvm_type(ret_ty).const_zero()
+                } else {
+                    returned
+                        .try_as_basic_value()
+                        .unwrap_basic()
+                };
+                self.rvalues.insert(call.dest, value);
+            }
+
+            Instruction::Cast(cast) => {
+                let value = self.emit_cast(cast.operand, self.mir.rvalue(cast.result).ty);
+                self.rvalues.insert(cast.result, value);
             }
 
             Instruction::Load(load) => {
-                let ty = self.llvm_type(self.ty(load.result));
-                let ptr = self
-                    .value(load.ptr)
-                    .into_pointer_value();
+                let ty = self.llvm_type(self.mir.lvalue(load.lvalue).ty);
                 let value = self
                     .builder
-                    .build_load(ty, ptr, "")
+                    .build_load(ty, self.address(load.lvalue), "")
                     .unwrap();
-                self.values.insert(load.result, value);
+                self.rvalues.insert(load.result, value);
             }
 
             Instruction::Store(store) => {
+                self.builder
+                    .build_store(self.address(store.lvalue), self.value(store.value))
+                    .unwrap();
+            }
+
+            Instruction::AddressOf(address_of) => {
+                let address = self.address(address_of.lvalue);
+                self.rvalues
+                    .insert(address_of.result, address.into());
+            }
+
+            Instruction::Deref(deref) => {
                 let ptr = self
-                    .value(store.ptr)
+                    .value(deref.ptr)
                     .into_pointer_value();
-                self.builder
-                    .build_store(ptr, self.value(store.value))
+                self.lvalues.insert(deref.result, ptr);
+            }
+
+            Instruction::Index(index) => {
+                let element_ty = self.llvm_type(self.mir.lvalue(index.result).ty);
+                // LLVM would extend an i32 as a signed number
+                let element_index = self
+                    .builder
+                    .build_int_cast_sign_flag(
+                        self.value(index.index).into_int_value(),
+                        self.context.i64_type(),
+                        !self
+                            .mir
+                            .rvalue(index.index)
+                            .ty
+                            .is_unsigned(),
+                        "",
+                    )
                     .unwrap();
-            }
-
-            Instruction::Block(block) => {
-                let slot = self.result_slot(block.result);
-                let header = self.new_block();
-                let exit = self.new_block();
-
-                self.builder
-                    .build_unconditional_branch(header)
-                    .unwrap();
-                self.emit_block(block.block, Target { header, exit, slot });
-
-                self.emit_result(block.result, slot, exit);
-            }
-
-            Instruction::Choice(choice) => {
-                // exiting any arm leaves the Choice, storing to its result slot
-                let slot = self.result_slot(choice.result);
-                let merge = self.new_block();
-
-                for arm in &choice.arms {
-                    // reached only once every earlier arm's condition has failed
-                    self.emit_instructions(arm.condition_block);
-
-                    let body = self.new_block();
-                    let next = self.new_block();
-                    let condition = self
-                        .value(arm.condition)
-                        .into_int_value();
+                let element = unsafe {
                     self.builder
-                        .build_conditional_branch(condition, body, next)
-                        .unwrap();
-
-                    self.emit_block(arm.body, Target { header: body, exit: merge, slot });
-                    self.builder.position_at_end(next);
-                }
-
-                // no arm's condition held
-                match choice.otherwise {
-                    Some(otherwise) => {
-                        let header = self.builder.get_insert_block().unwrap();
-                        self.emit_block(otherwise, Target { header, exit: merge, slot });
-                    }
-                    None => {
-                        self.builder
-                            .build_unconditional_branch(merge)
-                            .unwrap();
-                    }
-                }
-
-                self.emit_result(choice.result, slot, merge);
-            }
-
-            Instruction::Jump(jump) => {
-                let header = self
-                    .targets
-                    .get(&jump.dest)
-                    .expect("Jump target must enclose the jump")
-                    .header;
-                self.emit_branch(jump.condition, header);
-            }
-
-            Instruction::Exit(exit) => {
-                let target = *self
-                    .targets
-                    .get(&exit.dest)
-                    .expect("Exit target must enclose the exit");
-
-                // storing before a conditional exit is harmless: if the exit isn't taken, the slot is only
-                // read after a later exit overwrites it, or after falling off the end (undefined anyway)
-                if let (Some(slot), Some(value)) = (target.slot, exit.value) {
-                    println!("Storing return value into slot {:?}", slot);
-                    self.builder
-                        .build_store(slot, self.value(value))
-                        .unwrap();
-                } else {
-                    println!("Skipping return value into slot {:?}", target.slot);
-                }
-                self.emit_branch(exit.condition, target.exit);
+                        .build_gep(element_ty, self.address(index.array), &[element_index], "")
+                        .unwrap()
+                };
+                self.lvalues
+                    .insert(index.result, element);
             }
         }
     }
 
+    /// Emits a cast at the end of the current block.
+    ///
+    /// # Arguments
+    /// - `operand`: the value to cast.
+    /// - `ty`: the type to cast it to.
+    ///
+    /// # Returns
+    /// The value as a `ty`. An integer is extended according to its own type's sign, or loses its high bits. A
+    /// float is rounded toward zero, and to the nearest integer if it does not fit.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let code = self.emit_cast(letter, i64_ty);
+    /// ```
+    fn emit_cast(&self, operand: MirRValueId, ty: Ty) -> BasicValueEnum<'ctx> {
+        let value = self.value(operand);
+        let is_signed = !self
+            .mir
+            .rvalue(operand)
+            .ty
+            .is_unsigned();
+        match (value, self.llvm_type(ty)) {
+            // every pointer is the same type to LLVM, and a pointer to a slice does not hold its length
+            (BasicValueEnum::PointerValue(_), BasicTypeEnum::PointerType(_)) => value,
+            (BasicValueEnum::FloatValue(float), BasicTypeEnum::FloatType(ty)) => self
+                .builder
+                .build_float_cast(float, ty, "")
+                .unwrap()
+                .into(),
+
+            (BasicValueEnum::PointerValue(pointer), BasicTypeEnum::IntType(ty)) => self
+                .builder
+                .build_ptr_to_int(pointer, ty, "")
+                .unwrap()
+                .into(),
+            (BasicValueEnum::IntValue(int), BasicTypeEnum::PointerType(ty)) => {
+                // LLVM would extend an i32 as an unsigned number
+                let address = self
+                    .builder
+                    .build_int_cast_sign_flag(int, self.context.i64_type(), is_signed, "")
+                    .unwrap();
+                self.builder
+                    .build_int_to_ptr(address, ty, "")
+                    .unwrap()
+                    .into()
+            }
+            (BasicValueEnum::IntValue(int), BasicTypeEnum::IntType(ty)) => self
+                .builder
+                .build_int_cast_sign_flag(int, ty, is_signed, "")
+                .unwrap()
+                .into(),
+            (BasicValueEnum::IntValue(int), BasicTypeEnum::FloatType(ty)) if is_signed => self
+                .builder
+                .build_signed_int_to_float(int, ty, "")
+                .unwrap()
+                .into(),
+            (BasicValueEnum::IntValue(int), BasicTypeEnum::FloatType(ty)) => self
+                .builder
+                .build_unsigned_int_to_float(int, ty, "")
+                .unwrap()
+                .into(),
+            (BasicValueEnum::FloatValue(float), BasicTypeEnum::IntType(int_ty)) => {
+                // fptosi and fptoui would be undefined for a float that does not fit
+                let convert = if ty.is_unsigned() {
+                    "llvm.fptoui.sat"
+                } else {
+                    "llvm.fptosi.sat"
+                };
+                let convert = Intrinsic::find(convert)
+                    .unwrap()
+                    .get_declaration(&self.module, &[int_ty.into(), float.get_type().into()])
+                    .unwrap();
+                self.builder
+                    .build_call(convert, &[float.into()], "")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .unwrap_basic()
+            }
+            _ => unreachable!("checked by the type checker"),
+        }
+    }
+
+    /// Emits a binary operation at the end of the current block.
+    ///
+    /// # Arguments
+    /// - `operator`: the operator.
+    /// - `left`: the left operand.
+    /// - `right`: the right operand.
+    ///
+    /// # Returns
+    /// The result.
+    ///
+    /// # Panics
+    /// If `operator` is bitwise and the operands are floats.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let sum = self.emit_binary(BinaryOperator::Add, left, right);
+    /// ```
     fn emit_binary(
         &self,
         operator: BinaryOperator,
-        left: MirValueId,
-        right: MirValueId,
+        left: MirRValueId,
+        right: MirRValueId,
     ) -> BasicValueEnum<'ctx> {
         let b = &self.builder;
         let (l, r) = (self.value(left), self.value(right));
 
-        if self.ty(left) == MirType::F64 {
+        if self.mir.rvalue(left).ty.is_float() {
             let (l, r) = (l.into_float_value(), r.into_float_value());
             let compare = |predicate| {
                 b.build_float_compare(predicate, l, r, "")
@@ -594,24 +657,12 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 | BinaryOperator::BitXor
                 | BinaryOperator::Shl
                 | BinaryOperator::Shr => {
-                    panic!("{operator:?} is not defined on F64")
+                    panic!("{operator:?} is not defined on floats")
                 }
             };
         }
 
-        if self.ty(left) == MirType::Ptr {
-            return unsafe {
-                b.build_gep(
-                    self.context.i8_type(),
-                    l.into_pointer_value(),
-                    &[r.into_int_value()],
-                    "",
-                )
-                .unwrap()
-                .into()
-            };
-        }
-
+        let is_unsigned = self.mir.rvalue(left).ty.is_unsigned();
         let (l, r) = (l.into_int_value(), r.into_int_value());
         let compare = |predicate| {
             b.build_int_compare(predicate, l, r, "")
@@ -631,8 +682,16 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 .build_int_mul(l, r, "")
                 .unwrap()
                 .into(),
+            BinaryOperator::Div if is_unsigned => b
+                .build_int_unsigned_div(l, r, "")
+                .unwrap()
+                .into(),
             BinaryOperator::Div => b
                 .build_int_signed_div(l, r, "")
+                .unwrap()
+                .into(),
+            BinaryOperator::Rem if is_unsigned => b
+                .build_int_unsigned_rem(l, r, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Rem => b
@@ -647,14 +706,18 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 .unwrap()
                 .into(),
             BinaryOperator::Shr => b
-                .build_right_shift(l, r, true, "")
+                .build_right_shift(l, r, !is_unsigned, "")
                 .unwrap()
                 .into(),
             BinaryOperator::Eq => compare(IntPredicate::EQ),
             BinaryOperator::Ne => compare(IntPredicate::NE),
+            BinaryOperator::Lt if is_unsigned => compare(IntPredicate::ULT),
             BinaryOperator::Lt => compare(IntPredicate::SLT),
+            BinaryOperator::Le if is_unsigned => compare(IntPredicate::ULE),
             BinaryOperator::Le => compare(IntPredicate::SLE),
+            BinaryOperator::Gt if is_unsigned => compare(IntPredicate::UGT),
             BinaryOperator::Gt => compare(IntPredicate::SGT),
+            BinaryOperator::Ge if is_unsigned => compare(IntPredicate::UGE),
             BinaryOperator::Ge => compare(IntPredicate::SGE),
         }
     }

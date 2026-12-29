@@ -26,6 +26,8 @@ use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
 use crate::ast::test_utils::label;
 use crate::ast::test_utils::parse;
+use crate::lexer::FloatSuffix;
+use crate::lexer::IntSuffix;
 use crate::lexer::Token;
 
 // -----------------------------------------------------------------------------
@@ -43,10 +45,13 @@ use crate::lexer::Token;
 #[test]
 fn test_literal_expr() {
     let cases = [
-        ("42", Literal::Int(42)),
-        ("1.5", Literal::Double(NotNan::new(1.5).unwrap())),
+        ("42u8", Literal::Int(42, IntSuffix::U8)),
+        (
+            "1.5f32",
+            Literal::Float(NotNan::new(1.5).unwrap(), FloatSuffix::F32),
+        ),
         ("true", Literal::Bool(true)),
-        ("'a'", Literal::Char('a')),
+        ("'a'", Literal::Int(97, IntSuffix::U8)),
         ("\"hi\"", Literal::String("hi".to_string())),
     ];
 

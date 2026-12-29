@@ -31,6 +31,7 @@ use crate::ast::test_utils::rand_identifier;
 use crate::ast::test_utils::zero_spanned;
 use crate::ast::unfilled;
 use crate::compiler::resolver::ResolvedType;
+use crate::compiler::resolver::Ty;
 use crate::compiler::resolver::VarId;
 use crate::lexer::Position;
 use crate::lexer::Token;
@@ -50,7 +51,7 @@ pub struct VarExpr {
     pub id: Option<VarId>,
     /// Filled in by the resolver: the type of this expression.
     #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<ResolvedType>,
+    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------

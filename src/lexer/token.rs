@@ -45,6 +45,28 @@ pub struct Position {
 pub enum TokenError {
     #[default]
     Unknown,
+    /// A float literal without its type.
+    MissingSuffix,
+}
+
+/// The type at the end of an integer literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(VariantArray))]
+pub enum IntSuffix {
+    I8,
+    U8,
+    I32,
+    U32,
+    I64,
+    U64,
+}
+
+/// The type at the end of a float literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(VariantArray))]
+pub enum FloatSuffix {
+    F32,
+    F64,
 }
 
 #[derive(Logos, Debug, Clone, PartialEq, Eq)]
@@ -166,36 +188,50 @@ pub enum Token {
     #[token("loop")]
     Loop,
 
-    #[token("alloc")]
-    Alloc,
+    #[token("as")]
+    As,
 
     /// `result`, `result!`, `result!!`, ...: the number of `!` is how many blocks further out to exit.
     #[regex("result!*", |lex| lex.slice().len() - "result".len())]
     Result(usize),
 
-    #[token("int")]
-    Int,
+    #[token("i8")]
+    I8,
 
-    #[token("double")]
-    Double,
+    #[token("u8")]
+    U8,
+
+    #[token("i32")]
+    I32,
+
+    #[token("u32")]
+    U32,
+
+    #[token("i64")]
+    I64,
+
+    #[token("u64")]
+    U64,
+
+    #[token("f32")]
+    F32,
+
+    #[token("f64")]
+    F64,
 
     #[token("bool")]
     Bool,
 
-    #[token("char")]
-    Char,
+    /// The value and its type. Only an array's size has no type. A char literal is another way to write a u8.
+    #[regex("(0x[0-9a-fA-F]+|0b[01]+|[0-9]+)(i8|u8|i32|u32|i64|u64)?", |lex| parse_int(lex.slice()))]
+    #[regex(r"'(\\.|[^'\\])'", parse_char_literal)]
+    IntLiteral((u64, Option<IntSuffix>)),
 
-    #[regex("[0-9]+", |lex| lex.slice().parse().map_err(|_| TokenError::Unknown))]
-    IntLiteral(u64),
-
-    #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse().map_err(|_| TokenError::Unknown))]
-    DoubleLiteral(NotNan<f64>),
+    #[regex(r"[0-9]+\.[0-9]+(f32|f64)?", |lex| parse_float(lex.slice()))]
+    FloatLiteral((NotNan<f64>, FloatSuffix)),
 
     #[regex("true|false", |lex| lex.slice().parse().map_err(|_| TokenError::Unknown))]
     BoolLiteral(bool),
-
-    #[regex(r"'(\\.|[^'\\])'", |lex| parse_char(&mut inner_iter(lex).0).map(|c| c.unwrap()))]
-    CharLiteral(char),
 
     #[regex(r#""(\\.|[^"\\])*""#, parse_string)]
     StringLiteral(String),
@@ -259,6 +295,65 @@ impl Display for Token {
     }
 }
 
+/// Reads an integer literal.
+///
+/// # Arguments
+/// - `literal`: the literal, with its `0x` or `0b` and its suffix if it has them.
+///
+/// # Returns
+/// The value and the suffix, or `Err` if the value does not fit in 64 bits.
+fn parse_int(literal: &str) -> Result<(u64, Option<IntSuffix>), TokenError> {
+    // neither letter is a hexadecimal digit
+    let suffix_start = literal
+        .find(['i', 'u'])
+        .unwrap_or(literal.len());
+    let (number, suffix) = literal.split_at(suffix_start);
+    let suffix = match suffix {
+        "" => None,
+        "i8" => Some(IntSuffix::I8),
+        "u8" => Some(IntSuffix::U8),
+        "i32" => Some(IntSuffix::I32),
+        "u32" => Some(IntSuffix::U32),
+        "i64" => Some(IntSuffix::I64),
+        "u64" => Some(IntSuffix::U64),
+        _ => unreachable!("not matched by the token"),
+    };
+
+    let (digits, radix) = if let Some(digits) = number.strip_prefix("0x") {
+        (digits, 16)
+    } else if let Some(digits) = number.strip_prefix("0b") {
+        (digits, 2)
+    } else {
+        (number, 10)
+    };
+    let value = u64::from_str_radix(digits, radix).map_err(|_| TokenError::Unknown)?;
+    Ok((value, suffix))
+}
+
+/// Reads a float literal.
+///
+/// # Arguments
+/// - `literal`: the literal, with its suffix if it has one.
+///
+/// # Returns
+/// The nearest value of its type and the suffix, or `Err` if it has no suffix or is too large for its type.
+fn parse_float(literal: &str) -> Result<(NotNan<f64>, FloatSuffix), TokenError> {
+    let (value, suffix) = if let Some(number) = literal.strip_suffix("f32") {
+        // an f64 in between would round twice
+        (number.parse::<f32>().map(f64::from), FloatSuffix::F32)
+    } else if let Some(number) = literal.strip_suffix("f64") {
+        (number.parse::<f64>(), FloatSuffix::F64)
+    } else {
+        return Err(TokenError::MissingSuffix);
+    };
+
+    let value = value.map_err(|_| TokenError::Unknown)?;
+    if value.is_infinite() {
+        return Err(TokenError::Unknown);
+    }
+    Ok((NotNan::new(value).map_err(|_| TokenError::Unknown)?, suffix))
+}
+
 /// Strips the quotes from a char or string literal.
 ///
 /// # Arguments
@@ -300,6 +395,21 @@ fn parse_char(chars: &mut impl Iterator<Item = char>) -> Result<Option<char>, To
         Some(first) => Some(first),
         _ => None,
     })
+}
+
+/// Reads a char literal.
+///
+/// # Arguments
+/// - `lex`: the lexer, at the literal.
+///
+/// # Returns
+/// The character's code and the suffix of a u8, or `Err` if it isn't ASCII or its escape isn't a known one.
+fn parse_char_literal(lex: &mut Lexer<Token>) -> Result<(u64, Option<IntSuffix>), TokenError> {
+    let (mut chars, _) = inner_iter(lex);
+    parse_char(&mut chars)?
+        .filter(char::is_ascii)
+        .map(|c| (c as u64, Some(IntSuffix::U8)))
+        .ok_or(TokenError::Unknown)
 }
 
 /// Reads the value of a string literal.

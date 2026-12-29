@@ -25,6 +25,7 @@ use chumsky::input::IterInput;
 use chumsky::span::SimpleSpan;
 use inkwell::context::Context;
 
+use crate::compiler::CompilerContext;
 use crate::compiler::compiler::Compiler;
 use crate::compiler::mir_compiler::MirCompiler;
 use crate::compiler::resolver::Resolver;
@@ -60,17 +61,18 @@ pub fn run_files(files: String, vx: bool) {
             },
         ))
         .unwrap();
-    Resolver::resolve(&mut program);
-    TypeChecker::check(&mut program);
-    let mir_context = Compiler::new().compile(&mut program);
+    let ctx = CompilerContext::leak();
+    Resolver::resolve(&mut program, ctx);
+    TypeChecker::check(&mut program, ctx);
+    Compiler::compile(&mut program, ctx);
 
     if vx {
-        VxCompiler::compile(&mir_context);
+        VxCompiler::compile(ctx.mir_context);
         return;
     }
 
     let context = Context::create();
-    MirCompiler::compile(&context, &mir_context);
+    MirCompiler::compile(&context, ctx.mir_context);
 
     Command::new("llc")
         .args(&[
@@ -82,7 +84,8 @@ pub fn run_files(files: String, vx: bool) {
         .status()
         .expect("Failed to convert LLVM IR to assembly");
     Command::new("gcc")
-        .args(&["build/output.s", "-o", "build/output"])
+        // `%` on floats calls fmod or fmodf, which are in libm
+        .args(&["build/output.s", "-o", "build/output", "-lm"])
         .status()
         .expect("Failed to compile output file");
 }

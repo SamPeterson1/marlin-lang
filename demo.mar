@@ -1,0 +1,304 @@
+fn print(str: *[]u8) -> void {
+    let i64 i = 0i64;
+    while (*str)[i] != '\0' {
+        putchar((*str)[i]);
+        i = i + 1i64;
+    };
+}
+
+fn print_int(n: i64) -> void {
+    if n > 9i64 {
+        print_int(n / 10i64);
+    };
+    putchar((n % 10i64 + '0' as i64) as u8);
+}
+
+fn escape_time(cx: f64, cy: f64) -> i64 {
+    let f64 x = 0.0f64;
+    let f64 y = 0.0f64;
+    let i64 steps = 0i64;
+
+    result while steps < 50i64 {
+        if x * x + y * y > 4.0f64 {
+            result! steps;
+        };
+        let f64 next_x = x * x - y * y + cx;
+        y = 2.0f64 * x * y + cy;
+        x = next_x;
+        steps = steps + 1i64;
+    } else {
+        result 50i64;
+    };
+}
+
+fn shade(steps: i64) -> u8 {
+    result if steps == 50i64 {
+        result '#';
+    } else if steps > 12i64 {
+        result '+';
+    } else if steps > 6i64 {
+        result ':';
+    } else if steps > 3i64 {
+        result '.';
+    } else {
+        result ' ';
+    };
+}
+
+fn mandelbrot(center_x: f64, center_y: f64, step: f64) -> void {
+    let f64 y = center_y - step * 26.4f64;
+    let i64 row = 0i64;
+    while row < 25i64 {
+        let f64 x = center_x - step * 32.0f64;
+        let i64 column = 0i64;
+        while column < 65i64 {
+            putchar(shade(escape_time(x, y)));
+            x = x + step;
+            column = column + 1i64;
+        };
+        putchar('\n');
+        y = y + step * 2.2f64;
+        row = row + 1i64;
+    };
+}
+
+fn find_composites() -> [100]bool {
+    let [100]bool composite;
+    let i64 i = 0i64;
+    while i < 100i64 {
+        composite[i] = i < 2i64;
+        i = i + 1i64;
+    };
+
+    let i64 n = 2i64;
+    while n * n < 100i64 {
+        let i64 multiple = n * n;
+        while multiple < 100i64 {
+            composite[multiple] = true;
+            multiple = multiple + n;
+        };
+        n = n + 1i64;
+    };
+
+    result composite;
+}
+
+fn print_labelled(label: *[]u8, n: i64) -> void {
+    print(label);
+    print_int(n);
+    putchar('\n');
+}
+
+fn smallest_factor(n: i64) -> i64 {
+    let i64 i = 2i64;
+    result while i * i <= n {
+        if n % i == 0i64 {
+            result! i;
+        };
+        i = i + 1i64;
+    } else {
+        result n;
+    };
+}
+
+fn smaller_square(target: i64) -> i64 {
+    let i64 a = 1i64;
+    result while a * a < target {
+        let i64 b = a;
+        while a * a + b * b <= target {
+            if a * a + b * b == target {
+                result!! a;
+            };
+            b = b + 1i64;
+        };
+        a = a + 1i64;
+    } else {
+        result 0i64;
+    };
+}
+
+fn collatz_steps(start: i64) -> i64 {
+    let i64 n = start;
+    let i64 steps = 0i64;
+    while {
+        n = if n % 2i64 == 0i64 {
+            result n / 2i64;
+        } else {
+            result 3i64 * n + 1i64;
+        };
+        steps = steps + 1i64;
+        result n != 1i64;
+    } {};
+    result steps;
+}
+
+fn language_features() -> void {
+    print("\nwhile/else\n" as *[]u8);
+    print_labelled("  smallest factor of 91: " as *[]u8, smallest_factor(91i64));
+    print_labelled("  smallest factor of 97: " as *[]u8, smallest_factor(97i64));
+
+    print("result!! out of two loops\n" as *[]u8);
+    print_labelled("  52 is a square plus the square of " as *[]u8, smaller_square(52i64));
+
+    print("a block as a loop condition\n" as *[]u8);
+    print_labelled("  collatz steps from 27: " as *[]u8, collatz_steps(27i64));
+
+    print("an if as an lvalue\n" as *[]u8);
+    let i64 small;
+    let i64 large;
+    small = large = 0i64;
+    let i64 i = 0i64;
+    while i < 10i64 {
+        let *i64 total = &(if i < 5i64 {
+            result small;
+        } else {
+            result large;
+        });
+        *total = *total + i;
+        i = i + 1i64;
+    };
+    print_labelled("  0 to 4 add up to " as *[]u8, small);
+    print_labelled("  5 to 9 add up to " as *[]u8, large);
+
+    (if small > large {
+        result small;
+    } else {
+        result large;
+    }) = 0i64;
+    print_labelled("  the larger one, after setting it to 0: " as *[]u8, large);
+
+    print("a block as an array\n" as *[]u8);
+    let [3]i64 first;
+    let [3]i64 second;
+    first[1i64] = 10i64;
+    second[1i64] = 20i64;
+    let bool use_second = true;
+    {
+        if use_second {
+            result! second;
+        };
+        result first;
+    }[1i64] = 99i64;
+    print_labelled("  first[1]: " as *[]u8, first[1i64]);
+    print_labelled("  second[1]: " as *[]u8, second[1i64]);
+}
+
+fn skip_line(last: i32) -> void {
+    let i32 c = last;
+    while c != '\n' as i32 and c != -1i32 {
+        c = getchar();
+    };
+}
+
+fn read_choice() -> u8 {
+    let i32 choice = getchar();
+    skip_line(choice);
+    result if choice == -1i32 {
+        result 'q';
+    } else {
+        result choice as u8;
+    };
+}
+
+fn read_int() -> i64 {
+    let i64 n = 0i64;
+    let i32 c = getchar();
+    while c >= '0' as i32 and c <= '9' as i32 {
+        n = n * 10i64 + c as i64 - '0' as i64;
+        c = getchar();
+    };
+    skip_line(c);
+    result n;
+}
+
+fn explore() -> void {
+    let f64 x = -0.65f64;
+    let f64 y = 0.0f64;
+    let f64 step = 0.045f64;
+
+    loop {
+        mandelbrot(x, y, step);
+        print("w/a/s/d: move, +/-: zoom, q: back > " as *[]u8);
+        let u8 choice = read_choice();
+
+        if choice == 'q' {
+            result! {};
+        } else if choice == 'w' {
+            y = y - step * 11.0f64;
+        } else if choice == 's' {
+            y = y + step * 11.0f64;
+        } else if choice == 'a' {
+            x = x - step * 16.0f64;
+        } else if choice == 'd' {
+            x = x + step * 16.0f64;
+        } else if choice == '+' {
+            step = step / 2.0f64;
+        } else if choice == '-' {
+            step = step * 2.0f64;
+        };
+    };
+}
+
+fn primes() -> void {
+    print("Primes below 100:" as *[]u8);
+    let [100]bool composite = find_composites();
+    let i64 count = 0i64;
+    let i64 n = 0i64;
+    while n < 100i64 {
+        if !composite[n] {
+            putchar(' ');
+            print_int(n);
+            count = count + 1i64;
+        };
+        n = n + 1i64;
+    };
+    print("\nThat makes " as *[]u8);
+    print_int(count);
+    print(".\n" as *[]u8);
+}
+
+fn factors() -> void {
+    print("Number to factor > " as *[]u8);
+    let i64 n = read_int();
+    print_int(n);
+    print(" =" as *[]u8);
+    while n > 1i64 {
+        let i64 factor = smallest_factor(n);
+        putchar(' ');
+        print_int(factor);
+        n = n / factor;
+        if n > 1i64 {
+            print(" *" as *[]u8);
+        };
+    } else {
+        putchar('\n');
+    };
+}
+
+fn main() -> i32 {
+    loop {
+        print("\n1: explore the Mandelbrot set\n" as *[]u8);
+        print("2: list some primes\n" as *[]u8);
+        print("3: factor a number\n" as *[]u8);
+        print("4: show off language features\n" as *[]u8);
+        print("q: quit\n> " as *[]u8);
+        let u8 choice = read_choice();
+
+        if choice == 'q' {
+            result! {};
+        } else if choice == '1' {
+            explore();
+        } else if choice == '2' {
+            primes();
+        } else if choice == '3' {
+            factors();
+        } else if choice == '4' {
+            language_features();
+        } else {
+            print("That is not one of the choices.\n" as *[]u8);
+        };
+    };
+
+    print("Bye!\n" as *[]u8);
+    result 0i32;
+}
