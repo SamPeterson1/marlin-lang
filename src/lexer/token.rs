@@ -35,10 +35,13 @@ use strum::VariantArray;
 // Types
 // -----------------------------------------------------------------------------
 
+/// A place in the source, counted the way LSP does. It is displayed counting from 1, as editors do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Position {
-    line: usize,
-    char: usize,
+    /// The line number, starting from 0.
+    pub line: usize,
+    /// The column in UTF-16 code units, starting from 0.
+    pub char: usize,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Default)]
@@ -224,7 +227,7 @@ pub enum Token {
 
     /// The value and its type. Only an array's size has no type. A char literal is another way to write a u8.
     #[regex("(0x[0-9a-fA-F]+|0b[01]+|[0-9]+)(i8|u8|i32|u32|i64|u64)?", |lex| parse_int(lex.slice()))]
-    #[regex(r"'(\\.|[^'\\])'", parse_char_literal)]
+    #[regex(r"'(\\[^\n\r]|[^'\\\n\r])'", parse_char_literal)]
     IntLiteral((u64, Option<IntSuffix>)),
 
     #[regex(r"[0-9]+\.[0-9]+(f32|f64)?", |lex| parse_float(lex.slice()))]
@@ -233,7 +236,7 @@ pub enum Token {
     #[regex("true|false", |lex| lex.slice().parse().map_err(|_| TokenError::Unknown))]
     BoolLiteral(bool),
 
-    #[regex(r#""(\\.|[^"\\])*""#, parse_string)]
+    #[regex(r#""(\\[^\n\r]|[^"\\\n\r])*""#, parse_string)]
     StringLiteral(String),
 
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
@@ -258,7 +261,7 @@ pub const ZERO_SPAN: SimpleSpan<Position> = SimpleSpan {
 
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}:{}", self.line, self.char)
+        write!(f, "{}:{}", self.line + 1, self.char + 1)
     }
 }
 
@@ -266,8 +269,8 @@ impl Position {
     /// Makes a position.
     ///
     /// # Arguments
-    /// - `line`: the line number, starting from 1.
-    /// - `char`: the column number, starting from 1.
+    /// - `line`: the line number, starting from 0.
+    /// - `char`: the column in UTF-16 code units, starting from 0.
     pub fn new(line: usize, char: usize) -> Position {
         Position { line, char }
     }

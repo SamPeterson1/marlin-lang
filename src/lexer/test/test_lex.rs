@@ -42,13 +42,17 @@ use crate::lexer::token::Token;
 fn test_lex_empty() {
     assert_eq!(lex::lex(""), vec![]);
     assert_eq!(lex::lex(" \n\t"), vec![]);
-    // nothing but an invalid token
-    assert_eq!(lex::lex("?"), vec![]);
+}
+
+#[test]
+#[should_panic(expected = "err: Unknown, position: 1:3..1:4")]
+fn test_lex_invalid() {
+    lex::lex("a ? b");
 }
 
 #[test]
 fn test_lex() {
-    let line1 = "before ? after\n".to_string();
+    let line1 = "before after\n".to_string();
     let line2 = "newline";
     let source = line1.clone() + line2;
 
@@ -60,24 +64,24 @@ fn test_lex() {
             (
                 Token::Identifier("before".to_string()),
                 SimpleSpan {
-                    start: Position::new(1, 1),
-                    end: Position::new(1, 6),
+                    start: Position::new(0, 0),
+                    end: Position::new(0, 6),
                     context: (),
                 }
             ),
             (
                 Token::Identifier("after".to_string()),
                 SimpleSpan {
-                    start: Position::new(1, 10),
-                    end: Position::new(1, line1.len() - 1),
+                    start: Position::new(0, 7),
+                    end: Position::new(0, line1.len() - 1),
                     context: (),
                 }
             ),
             (
                 Token::Identifier("newline".to_string()),
                 SimpleSpan {
-                    start: Position::new(2, 1),
-                    end: Position::new(2, 7),
+                    start: Position::new(1, 0),
+                    end: Position::new(1, 7),
                     context: (),
                 }
             )

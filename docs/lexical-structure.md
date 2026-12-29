@@ -69,7 +69,7 @@ such as `'a'` or `'\n'`. It is another way to write the character's code as a `u
 A string literal is any number of characters between double quotes, such as
 `"Hello, world!\n"`, and has type `*[N]u8`: a pointer to an array of its characters and a terminating `\0`, which `N` counts too. `"abc"` is a `*[4]u8`. The array can be read but not changed: assigning to it is undefined.
 
-`"` and `\` have to be escaped in a string literal (see [escape sequences](#escape-sequences)), and characters outside of ASCII are not supported.
+`"` and `\` have to be escaped in a string literal (see [escape sequences](#escape-sequences)), and characters outside of ASCII are not supported. A string literal has to end on the line it starts on; use `\n` for a newline.
 
 ## Escape sequences
 
