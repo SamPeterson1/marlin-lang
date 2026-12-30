@@ -272,6 +272,20 @@ impl fmt::Display for Position {
     }
 }
 
+impl Token {
+    /// Whether the token can only be the start of a top-level item, so that the parser can restart there
+    /// after an error.
+    pub fn starts_item(&self) -> bool {
+        matches!(self, Self::Fn)
+    }
+
+    /// Whether the token can only be the start of a statement, so that the parser can restart there after
+    /// an error.
+    pub fn starts_statement(&self) -> bool {
+        matches!(self, Self::Let | Self::Result(_))
+    }
+}
+
 impl Display for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -289,7 +303,72 @@ impl Display for Token {
             Token::RightSquare => write!(f, "]"),
             Token::LeftParen => write!(f, "("),
             Token::RightParen => write!(f, ")"),
-            _ => write!(f, "{:?}", self),
+            Token::Plus => write!(f, "+"),
+            Token::Minus => write!(f, "-"),
+            Token::Slash => write!(f, "/"),
+            Token::Star => write!(f, "*"),
+            Token::Ampersand => write!(f, "&"),
+            Token::NotEqual => write!(f, "!="),
+            Token::Equal => write!(f, "=="),
+            Token::Greater => write!(f, ">"),
+            Token::GreaterEqual => write!(f, ">="),
+            Token::Less => write!(f, "<"),
+            Token::LessEqual => write!(f, "<="),
+            Token::And => write!(f, "and"),
+            Token::Or => write!(f, "or"),
+            Token::Not => write!(f, "!"),
+            Token::Tilda => write!(f, "~"),
+            Token::Bar => write!(f, "|"),
+            Token::LeftShift => write!(f, "<<"),
+            Token::RightShift => write!(f, ">>"),
+            Token::Let => write!(f, "let"),
+            Token::If => write!(f, "if"),
+            Token::Else => write!(f, "else"),
+            Token::Fn => write!(f, "fn"),
+            Token::While => write!(f, "while"),
+            Token::Loop => write!(f, "loop"),
+            Token::As => write!(f, "as"),
+            Token::Result(depth) => write!(f, "result{}", "!".repeat(*depth)),
+            Token::I8 => write!(f, "i8"),
+            Token::U8 => write!(f, "u8"),
+            Token::I32 => write!(f, "i32"),
+            Token::U32 => write!(f, "u32"),
+            Token::I64 => write!(f, "i64"),
+            Token::U64 => write!(f, "u64"),
+            Token::F32 => write!(f, "f32"),
+            Token::F64 => write!(f, "f64"),
+            Token::Bool => write!(f, "bool"),
+            Token::IntLiteral((value, None)) => write!(f, "{value}"),
+            Token::IntLiteral((value, Some(suffix))) => {
+                write!(f, "{value}{}", format!("{suffix:?}").to_lowercase())
+            }
+            Token::FloatLiteral((value, suffix)) => {
+                write!(
+                    f,
+                    "{:?}{}",
+                    value.into_inner(),
+                    format!("{suffix:?}").to_lowercase()
+                )
+            }
+            Token::BoolLiteral(value) => write!(f, "{value}"),
+            Token::StringLiteral(value) => write!(f, "{value:?}"),
+            Token::Identifier(name) => write!(f, "{name}"),
+        }
+    }
+}
+
+impl Display for TokenError {
+    /// Writes the error as a message for the user.
+    ///
+    /// # Arguments
+    /// - `f`: the formatter to write to.
+    ///
+    /// # Returns
+    /// `Err` if writing fails.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown => write!(f, "invalid token"),
+            Self::MissingSuffix => write!(f, "float literal without a type, such as `1.5f64`"),
         }
     }
 }

@@ -20,7 +20,6 @@
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::panic;
 
 use lsp_server::Connection;
 use lsp_server::ErrorCode;
@@ -31,6 +30,7 @@ use lsp_server::Response;
 use lsp_types::DidChangeTextDocumentParams;
 use lsp_types::DidCloseTextDocumentParams;
 use lsp_types::DidOpenTextDocumentParams;
+use lsp_types::PublishDiagnosticsParams;
 use lsp_types::SemanticToken;
 use lsp_types::SemanticTokens;
 use lsp_types::SemanticTokensFullOptions;
@@ -45,9 +45,11 @@ use lsp_types::notification::DidChangeTextDocument;
 use lsp_types::notification::DidCloseTextDocument;
 use lsp_types::notification::DidOpenTextDocument;
 use lsp_types::notification::Notification as _;
+use lsp_types::notification::PublishDiagnostics;
 use lsp_types::request::Request as _;
 use lsp_types::request::SemanticTokensFullRequest;
 
+use crate::diagnostics;
 use crate::semantic_tokens;
 
 // -----------------------------------------------------------------------------
@@ -91,7 +93,13 @@ pub fn run(connection: Connection) -> Result<(), Box<dyn Error + Send + Sync>> {
                     .sender
                     .send(response.into())?;
             }
-            Message::Notification(notification) => server.handle_notification(notification)?,
+            Message::Notification(notification) => {
+                if let Some(diagnostics) = server.handle_notification(notification)? {
+                    connection
+                        .sender
+                        .send(diagnostics.into())?;
+                }
+            }
             Message::Response(_) => {}
         }
     }
@@ -148,44 +156,67 @@ impl Server {
     /// - `notification`: the notification.
     ///
     /// # Returns
-    /// `Err` if the notification's parameters are invalid.
-    fn handle_notification(&mut self, notification: Notification) -> Result<(), serde_json::Error> {
-        match notification.method.as_str() {
+    /// The document's new diagnostics to send to the editor, if it changed, or `Err` if the
+    /// notification's parameters are invalid.
+    fn handle_notification(
+        &mut self,
+        notification: Notification,
+    ) -> Result<Option<Notification>, serde_json::Error> {
+        Ok(match notification.method.as_str() {
             DidOpenTextDocument::METHOD => {
                 let params: DidOpenTextDocumentParams =
                     serde_json::from_value(notification.params)?;
-                self.update(params.text_document.uri, &params.text_document.text);
+                let document = params.text_document;
+                Some(self.update(document.uri, document.version, &document.text))
             }
             DidChangeTextDocument::METHOD => {
                 let params: DidChangeTextDocumentParams =
                     serde_json::from_value(notification.params)?;
+                let document = params.text_document;
                 // each change is the whole document, so only the last one matters
-                if let Some(change) = params.content_changes.last() {
-                    self.update(params.text_document.uri, &change.text);
-                }
+                params
+                    .content_changes
+                    .last()
+                    .map(|change| self.update(document.uri, document.version, &change.text))
             }
             DidCloseTextDocument::METHOD => {
                 let params: DidCloseTextDocumentParams =
                     serde_json::from_value(notification.params)?;
-                self.documents
-                    .remove(&params.text_document.uri);
+                let uri = params.text_document.uri;
+                self.documents.remove(&uri);
+                // the editor keeps showing the diagnostics until they are replaced
+                Some(publish(PublishDiagnosticsParams::new(uri, vec![], None)))
             }
-            _ => {}
-        }
-        Ok(())
+            _ => None,
+        })
     }
 
-    /// Highlights a document again. If it has an invalid token, it keeps its last highlighting.
+    /// Highlights a document again, and finds the errors in it.
     ///
     /// # Arguments
     /// - `uri`: the document.
+    /// - `version`: the version of its new contents.
     /// - `source`: its new contents.
-    fn update(&mut self, uri: Uri, source: &str) {
-        // the front end panics on errors in the source
-        if let Ok(tokens) = panic::catch_unwind(|| semantic_tokens::highlight(source)) {
-            self.documents.insert(uri, tokens);
-        }
+    ///
+    /// # Returns
+    /// The document's diagnostics, to send to the editor.
+    fn update(&mut self, uri: Uri, version: i32, source: &str) -> Notification {
+        self.documents
+            .insert(uri.clone(), semantic_tokens::highlight(source));
+        publish(PublishDiagnosticsParams::new(
+            uri,
+            diagnostics::diagnose(source),
+            Some(version),
+        ))
     }
+}
+
+/// Makes the notification that replaces the diagnostics of a document.
+///
+/// # Arguments
+/// - `params`: the document and its diagnostics.
+fn publish(params: PublishDiagnosticsParams) -> Notification {
+    Notification::new(PublishDiagnostics::METHOD.to_string(), params)
 }
 
 // -----------------------------------------------------------------------------

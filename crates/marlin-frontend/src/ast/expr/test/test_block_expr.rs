@@ -25,7 +25,6 @@ use crate::ast::test_utils::at;
 use crate::ast::test_utils::label;
 use crate::ast::test_utils::parse;
 use crate::ast::test_utils::statement;
-use crate::ast::test_utils::token;
 use crate::lexer::Token;
 
 // -----------------------------------------------------------------------------
@@ -61,10 +60,7 @@ fn test_block_expr() {
 
 #[test]
 fn test_block_expr_errors() {
-    let cases = [
-        (";}", at(Token::Semicolon, 1, 1), label("block")),
-        ("{;)", at(Token::RightParen, 3, 3), token(Token::RightCurly)),
-    ];
+    let cases = [(";}", at(Token::Semicolon, 1, 1), label("block"))];
 
     for (source, found, expected) in cases {
         assert_error(BlockExpr::parser(statement()), source, found, expected);

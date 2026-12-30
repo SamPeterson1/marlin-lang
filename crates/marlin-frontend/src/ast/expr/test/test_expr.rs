@@ -187,14 +187,14 @@ fn test_expr_errors() {
         (
             "a b",
             at(Token::Identifier("b".to_string()), 3, 3),
-            label("binary operator"),
+            label("operator"),
         ),
-        ("+a", at(Token::Plus, 1, 1), label("unary operator")),
-        ("a = ;", at(Token::Semicolon, 5, 5), label("variable")),
-        ("a + ;", at(Token::Semicolon, 5, 5), label("variable")),
-        ("-;", at(Token::Semicolon, 2, 2), label("variable")),
+        ("+a", at(Token::Plus, 1, 1), label("expression")),
+        ("a = ;", at(Token::Semicolon, 5, 5), label("expression")),
+        ("a + ;", at(Token::Semicolon, 5, 5), label("expression")),
+        ("-;", at(Token::Semicolon, 2, 2), label("expression")),
         ("a as ;", at(Token::Semicolon, 6, 6), label("type")),
-        ("a[]", at(Token::RightSquare, 3, 3), label("variable")),
+        ("a[]", at(Token::RightSquare, 3, 3), label("expression")),
         (
             "a[b;",
             at(Token::Semicolon, 4, 4),
@@ -226,7 +226,7 @@ fn test_primary_expr() {
 #[test]
 fn test_primary_expr_errors() {
     let cases = [
-        (";", at(Token::Semicolon, 1, 1), token(Token::LeftParen)),
+        (";", at(Token::Semicolon, 1, 1), label("expression")),
         ("();", at(Token::RightParen, 2, 2), label("variable")),
         ("(a;", at(Token::Semicolon, 3, 3), token(Token::RightParen)),
     ];

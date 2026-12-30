@@ -85,6 +85,19 @@ pub fn zero_spanned<T>(inner: T) -> SimpleSpanned<T, Position> {
     Spanned { inner, span: ZERO_SPAN }
 }
 
+/// Lexes a whole source string.
+///
+/// # Arguments
+/// - `source`: the source.
+///
+/// # Panics
+/// If `source` has an invalid token.
+pub fn lex(source: &str) -> Vec<(Token, SimpleSpan<Position>)> {
+    let (tokens, diagnostics) = lexer::lex(source);
+    assert_eq!(diagnostics, vec![], "{source}");
+    tokens
+}
+
 /// Lexes and parses a whole source string.
 ///
 /// # Arguments
@@ -97,7 +110,7 @@ pub fn parse<O>(
     parser: impl Parser<'static, Tokens, O, extra::Err<ParseError>>,
     source: &str,
 ) -> Result<O, Vec<ParseError>> {
-    parse_tokens(parser, lexer::lex(source))
+    parse_tokens(parser, lex(source))
 }
 
 /// Parses a whole list of tokens.
@@ -150,6 +163,51 @@ pub fn assert_error<O: std::fmt::Debug>(
             .any(|pattern| *pattern == expected),
         "{source}: {error:?}"
     );
+}
+
+/// Asserts that a parser recovers from every error in a source string.
+///
+/// # Arguments
+/// - `parser`: the parser to run.
+/// - `source`: the source with the errors, on one line.
+/// - `marks`: a `^` under the start of the token that each error is at.
+///
+/// # Returns
+/// What `parser` made.
+///
+/// # Panics
+/// If the errors are not where the marks are, or the parser doesn't recover.
+///
+/// # Examples
+/// ```ignore
+/// assert_recovers(
+///     Statement::parser(),
+///     "{ let = 5; a b; };", //
+///     "      ^      ^    ",
+/// );
+/// ```
+pub fn assert_recovers<O>(
+    parser: impl Parser<'static, Tokens, O, extra::Err<ParseError>>,
+    source: &str,
+    marks: &str,
+) -> O {
+    let tokens = IterInput::new(lex(source).into_iter(), ZERO_SPAN);
+    let (output, errors) = parser
+        .parse(tokens)
+        .into_output_errors();
+
+    let mut found: Vec<_> = errors
+        .iter()
+        .map(|error| error.span().start.char)
+        .collect();
+    found.sort();
+    let expected: Vec<_> = marks
+        .match_indices('^')
+        .map(|(column, _)| column)
+        .collect();
+    assert_eq!(found, expected, "{source}: {errors:?}");
+
+    output.expect(source)
 }
 
 /// Makes the expected pattern for a labelled parser.

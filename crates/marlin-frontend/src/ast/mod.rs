@@ -71,6 +71,7 @@ pub use parsed_type::ParsedType;
 pub use result_statement::ResultStatement;
 pub use statement::Statement;
 
+use chumsky::input::IterInput;
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
 #[cfg(test)]
@@ -80,6 +81,8 @@ use rand::rngs::StdRng;
 
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
+use crate::diagnostic::Diagnostic;
+use crate::lexer;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -91,6 +94,8 @@ use crate::lexer::Token;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProgramItem {
     Fn(SimpleSpanned<FnItem, Position>),
+    /// An item that didn't parse. Its errors have been reported.
+    Error,
 }
 
 /// AST node for a whole program.
@@ -117,13 +122,54 @@ impl<'src, I> TokenIter<'src> for I where
 }
 
 impl Program {
-    /// Parses a whole source file.
+    /// Lexes and parses a source file.
+    ///
+    /// # Arguments
+    /// - `source`: the whole source.
+    ///
+    /// # Returns
+    /// The program, and the errors in no particular order. If there are any, the program is incomplete.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let (program, diagnostics) = Program::parse("fn main() -> i32 { result 0i32; }");
+    /// ```
+    pub fn parse(source: &str) -> (Self, Vec<Diagnostic>) {
+        let (tokens, mut diagnostics) = lexer::lex(source);
+        let end = tokens
+            .last()
+            .map_or(Position { line: 0, char: 0 }, |(_, span)| span.end);
+        let end = SimpleSpan { start: end, end, context: () };
+
+        // the parser clones the iterator to backtrack, which for `into_iter` would copy every token left
+        let (program, errors) = Self::parser()
+            .parse(IterInput::new(tokens.iter().cloned(), end))
+            .into_output_errors();
+        diagnostics.extend(errors.into_iter().map(Diagnostic::from));
+
+        (
+            program.expect("the parser recovers from every error"),
+            diagnostics,
+        )
+    }
+
+    /// Parses a whole program.
     ///
     /// Program = FnItem* ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
+        // after an error, skip to the start of the next item
+        let recovery = any()
+            .then(
+                any()
+                    .filter(|token: &Token| !token.starts_item())
+                    .repeated(),
+            )
+            .to(ProgramItem::Error);
+
         FnItem::parser()
             .spanned()
             .map(|item| ProgramItem::Fn(item))
+            .recover_with(via_parser(recovery))
             .spanned()
             .repeated()
             .collect()
@@ -146,9 +192,13 @@ impl ProgramItem {
     ///
     /// # Arguments
     /// - `tokens`: the list to append to.
+    ///
+    /// # Panics
+    /// If the item is an `Error`, which doesn't keep its tokens.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         match self {
             Self::Fn(item) => item.inner.into_tokens(tokens),
+            Self::Error => panic!("an error item has no tokens"),
         }
     }
 }

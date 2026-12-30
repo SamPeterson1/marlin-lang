@@ -86,17 +86,15 @@ pub fn legend() -> Vec<SemanticTokenType> {
 /// - `source`: the whole source.
 ///
 /// # Returns
-/// The highlighted tokens in order, each positioned relative to the one before it.
-///
-/// # Panics
-/// If the source has an invalid token.
+/// The highlighted tokens in order, each positioned relative to the one before it. Invalid tokens are
+/// not highlighted.
 ///
 /// # Examples
 /// ```ignore
 /// highlight("let i32 x;"); // a keyword, a type and a variable
 /// ```
 pub fn highlight(source: &str) -> Vec<SemanticToken> {
-    let tokens = lexer::lex(source);
+    let (tokens, _) = lexer::lex(source);
     let mut result = vec![];
     let mut previous = Position { line: 0, char: 0 };
 

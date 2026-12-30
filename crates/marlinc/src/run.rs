@@ -18,17 +18,14 @@
 // Imports
 // -----------------------------------------------------------------------------
 
+use std::process;
 use std::process::Command;
 
-use chumsky::Parser;
-use chumsky::input::IterInput;
-use chumsky::span::SimpleSpan;
 use inkwell::context::Context;
+use marlin_frontend::ast::Program;
 use marlin_frontend::compiler::CompilerContext;
 use marlin_frontend::compiler::compiler::Compiler;
 use marlin_frontend::hir::HirResolver;
-use marlin_frontend::lexer;
-use marlin_frontend::lexer::Position;
 
 use crate::mir_compiler::MirCompiler;
 use crate::vx_compiler::VxCompiler;
@@ -47,19 +44,16 @@ use crate::vx_compiler::VxCompiler;
 
 pub fn run_files(files: String, vx: bool) {
     //read file to string
-    let source = std::fs::read_to_string(files).expect("Unable to read file");
+    let source = std::fs::read_to_string(&files).expect("Unable to read file");
 
-    let tokens = lexer::lex(&source);
-    let program = marlin_frontend::ast::Program::parser()
-        .parse(IterInput::new(
-            tokens.iter().cloned(),
-            SimpleSpan {
-                start: Position { line: 0, char: 0 },
-                end: Position { line: 0, char: 0 },
-                context: (),
-            },
-        ))
-        .unwrap();
+    let (program, mut diagnostics) = Program::parse(&source);
+    if !diagnostics.is_empty() {
+        diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
+        for diagnostic in diagnostics {
+            eprintln!("{files}:{diagnostic}");
+        }
+        process::exit(1);
+    }
     let ctx = CompilerContext::leak();
     let hir = HirResolver::resolve(program, ctx);
     Compiler::compile(&hir, ctx);
