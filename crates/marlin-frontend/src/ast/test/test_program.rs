@@ -23,6 +23,7 @@ use super::FnItem;
 use super::Program;
 use super::ProgramItem;
 use crate::ast::test_utils::assert_error;
+use crate::ast::test_utils::assert_recovers;
 use crate::ast::test_utils::at;
 use crate::ast::test_utils::empty_block;
 use crate::ast::test_utils::parse;
@@ -73,6 +74,50 @@ fn test_program_errors() {
         at(Token::Semicolon, 1, 1),
         token(Token::Fn),
     );
+}
+
+#[test]
+fn test_program_diagnostics() {
+    let source = "fn f() -> i64 {
+    let = 5;
+    let i64 x = 1.5;
+}
+fn g() -> i64 {";
+
+    let (_, diagnostics) = Program::parse(source);
+    let mut positions: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.span.start.to_string())
+        .collect();
+    positions.sort();
+    // the float has no type, so there is no value after the `=`, and nothing closes `g`
+    assert_eq!(positions, ["2:9", "3:15", "3:17", "3:20", "5:16"]);
+}
+
+#[test]
+fn test_program_recovery() {
+    let program = assert_recovers(
+        Program::parser(),
+        "fn f( -> i64 {} fn g() -> i64 { a b; }", //
+        "      ^                           ^   ",
+    );
+    assert_eq!(program.items.len(), 2);
+    assert_eq!(program.items[0].inner, ProgramItem::Error);
+    assert!(matches!(program.items[1].inner, ProgramItem::Fn(_)));
+}
+
+#[test]
+fn test_unclosed_block() {
+    // the errors before and after the missing `}` are still found
+    let program = assert_recovers(
+        Program::parser(),
+        "fn f() -> i64 { a b; fn g() -> i64 { c d; }", //
+        "                  ^  ^                 ^   ",
+    );
+    assert_eq!(program.items.len(), 2);
+    for item in program.items {
+        assert!(matches!(item.inner, ProgramItem::Fn(_)));
+    }
 }
 
 // -----------------------------------------------------------------------------

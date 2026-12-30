@@ -61,11 +61,16 @@ impl BlockExpr {
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside the block.
     pub fn parser<'src, I: TokenIter<'src>>(statement: parser!(Statement)) -> parser!(Self) {
+        // if the `}` is missing, report it and end the block here
+        let end = just(Token::RightCurly)
+            .ignored()
+            .recover_with(via_parser(empty()));
+
         statement
             .spanned()
             .repeated()
             .collect::<Vec<_>>()
-            .delimited_by(just(Token::LeftCurly), just(Token::RightCurly))
+            .delimited_by(just(Token::LeftCurly), end)
             .map(|statements| Self { statements })
             .labelled("block")
     }

@@ -367,41 +367,41 @@ impl Expr {
                     // lowest precedence and right-associative, so x = y = a + b is x = (y = (a + b))
                     infix(
                         Associativity::Right(0),
-                        just(Token::Assignment),
+                        just(Token::Assignment).labelled("operator"),
                         Self::fold_assignment,
                     ),
                     infix(
                         Associativity::Left(1),
                         select! { Token::Or => BinaryOperator::Or }
-                            .labelled("binary operator")
+                            .labelled("operator")
                             .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(2),
                         select! { Token::And => BinaryOperator::And }
-                            .labelled("binary operator")
+                            .labelled("operator")
                             .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(3),
                         select! { Token::Bar => BinaryOperator::BitwiseOr }
-                            .labelled("binary operator")
+                            .labelled("operator")
                             .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(4),
                         select! { Token::Carat => BinaryOperator::BitwiseXor }
-                            .labelled("binary operator")
+                            .labelled("operator")
                             .spanned(),
                         Self::fold_binary,
                     ),
                     infix(
                         Associativity::Left(5),
                         select! { Token::Ampersand => BinaryOperator::BitwiseAnd }
-                            .labelled("binary operator")
+                            .labelled("operator")
                             .spanned(),
                         Self::fold_binary,
                     ),
@@ -411,7 +411,7 @@ impl Expr {
                             Token::Equal => BinaryOperator::Equal,
                             Token::NotEqual => BinaryOperator::NotEqual,
                         }
-                        .labelled("binary operator")
+                        .labelled("operator")
                         .spanned(),
                         Self::fold_binary,
                     ),
@@ -423,7 +423,7 @@ impl Expr {
                             Token::Greater => BinaryOperator::Greater,
                             Token::GreaterEqual => BinaryOperator::GreaterEqual,
                         }
-                        .labelled("binary operator")
+                        .labelled("operator")
                         .spanned(),
                         Self::fold_binary,
                     ),
@@ -433,7 +433,7 @@ impl Expr {
                             Token::LeftShift => BinaryOperator::LeftShift,
                             Token::RightShift => BinaryOperator::RightShift,
                         }
-                        .labelled("binary operator")
+                        .labelled("operator")
                         .spanned(),
                         Self::fold_binary,
                     ),
@@ -443,7 +443,7 @@ impl Expr {
                             Token::Plus => BinaryOperator::Plus,
                             Token::Minus => BinaryOperator::Minus,
                         }
-                        .labelled("binary operator")
+                        .labelled("operator")
                         .spanned(),
                         Self::fold_binary,
                     ),
@@ -454,13 +454,15 @@ impl Expr {
                             Token::Slash => BinaryOperator::Divide,
                             Token::Percentage => BinaryOperator::Modulo,
                         }
-                        .labelled("binary operator")
+                        .labelled("operator")
                         .spanned(),
                         Self::fold_binary,
                     ),
                     postfix(
                         11,
-                        just(Token::As).ignore_then(ParsedType::parser().spanned()),
+                        just(Token::As)
+                            .labelled("operator")
+                            .ignore_then(ParsedType::parser().spanned()),
                         Self::fold_cast,
                     ),
                     prefix(
@@ -470,25 +472,28 @@ impl Expr {
                             Token::Minus => UnaryOperator::Negative,
                             Token::Tilda => UnaryOperator::BitwiseNot,
                         }
-                        .labelled("unary operator")
+                        .labelled("expression")
                         .spanned(),
                         Self::fold_unary_prefix,
                     ),
                     prefix(
                         12,
-                        just(Token::Star).labelled("unary operator"),
+                        just(Token::Star).labelled("expression"),
                         Self::fold_deref,
                     ),
                     prefix(
                         12,
-                        just(Token::Ampersand).labelled("unary operator"),
+                        just(Token::Ampersand).labelled("expression"),
                         Self::fold_address_of,
                     ),
                     postfix(
                         13,
                         expr.map(Box::new)
                             .spanned()
-                            .delimited_by(just(Token::LeftSquare), just(Token::RightSquare)),
+                            .delimited_by(
+                                just(Token::LeftSquare).labelled("operator"),
+                                just(Token::RightSquare),
+                            ),
                         Self::fold_index,
                     ),
                 ))
@@ -535,6 +540,7 @@ impl PrimaryExpr {
                 .spanned()
                 .map(Self::Parens),
         ))
+        .labelled("expression")
     }
 }
 

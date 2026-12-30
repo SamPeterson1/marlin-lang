@@ -16,6 +16,7 @@
 
 pub mod ast;
 pub mod compiler;
+pub mod diagnostic;
 pub mod hir;
 pub mod lexer;
 pub mod tree;

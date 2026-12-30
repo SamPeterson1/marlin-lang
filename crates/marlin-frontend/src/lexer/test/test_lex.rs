@@ -40,14 +40,31 @@ use crate::lexer::token::Token;
 
 #[test]
 fn test_lex_empty() {
-    assert_eq!(lex::lex(""), vec![]);
-    assert_eq!(lex::lex(" \n\t"), vec![]);
+    assert_eq!(lex::lex(""), (vec![], vec![]));
+    assert_eq!(lex::lex(" \n\t"), (vec![], vec![]));
 }
 
 #[test]
-#[should_panic(expected = "err: Unknown, position: 1:3..1:4")]
 fn test_lex_invalid() {
-    lex::lex("a ? b");
+    let (tokens, diagnostics) = lex::lex("a ? 1.5 b");
+
+    let tokens: Vec<_> = tokens
+        .iter()
+        .map(|(token, _)| token.to_string())
+        .collect();
+    assert_eq!(tokens, ["a", "b"]);
+
+    let diagnostics: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.to_string())
+        .collect();
+    assert_eq!(
+        diagnostics,
+        [
+            "1:3: invalid token",
+            "1:5: float literal without a type, such as `1.5f64`"
+        ]
+    );
 }
 
 #[test]
@@ -56,8 +73,9 @@ fn test_lex() {
     let line2 = "newline";
     let source = line1.clone() + line2;
 
-    let tokens = lex::lex(&source);
+    let (tokens, diagnostics) = lex::lex(&source);
 
+    assert_eq!(diagnostics, vec![]);
     assert_eq!(
         tokens,
         vec![

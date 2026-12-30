@@ -90,6 +90,24 @@ fn highlighting(client: &Connection) -> Value {
     request(client, "textDocument/semanticTokens/full", params)["result"].clone()
 }
 
+/// Waits for the server to send the diagnostics of the test document.
+///
+/// # Arguments
+/// - `client`: the editor's end of the connection.
+///
+/// # Returns
+/// The diagnostics, as JSON.
+fn diagnostics(client: &Connection) -> Value {
+    match client.receiver.recv().unwrap() {
+        Message::Notification(notification) => {
+            assert_eq!(notification.method, "textDocument/publishDiagnostics");
+            assert_eq!(notification.params["uri"], URI);
+            notification.params["diagnostics"].clone()
+        }
+        message => panic!("expected diagnostics, got {message:?}"),
+    }
+}
+
 /// Changes the contents of the test document.
 ///
 /// # Arguments
@@ -120,18 +138,43 @@ fn test_session() {
         &client,
         "textDocument/didOpen",
         json!({
-            "textDocument": { "uri": URI, "languageId": "marlin", "version": 1, "text": "let" },
+            "textDocument": { "uri": URI, "languageId": "marlin", "version": 1, "text": "fn" },
         }),
     );
-    assert_eq!(highlighting(&client)["data"], json!([0, 0, 3, 0, 0]));
+    assert_eq!(
+        diagnostics(&client)
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(highlighting(&client)["data"], json!([0, 0, 2, 0, 0]));
 
-    change(&client, "\nlet i32");
-    let highlighted = json!([1, 0, 3, 0, 0, 0, 4, 3, 1, 0]);
-    assert_eq!(highlighting(&client)["data"], highlighted);
+    change(&client, "\nfn f() -> i32 {}");
+    assert_eq!(diagnostics(&client), json!([]));
+    assert_eq!(
+        highlighting(&client)["data"],
+        json!([1, 0, 2, 0, 0, 0, 3, 1, 4, 0, 0, 4, 2, 7, 0, 0, 3, 3, 1, 0])
+    );
 
-    // an invalid token keeps the last highlighting, and the server keeps running
-    change(&client, "\nlet \"");
-    assert_eq!(highlighting(&client)["data"], highlighted);
+    // an invalid token is an error, and the rest is still highlighted
+    change(&client, "\nfn f() -> i32 {} ?");
+    assert_eq!(
+        diagnostics(&client),
+        json!([{
+            "range": {
+                "start": { "line": 1, "character": 17 },
+                "end": { "line": 1, "character": 18 },
+            },
+            "severity": 1,
+            "source": "marlin",
+            "message": "invalid token",
+        }])
+    );
+    assert_eq!(
+        highlighting(&client)["data"],
+        json!([1, 0, 2, 0, 0, 0, 3, 1, 4, 0, 0, 4, 2, 7, 0, 0, 3, 3, 1, 0])
+    );
 
     let response = request(&client, "textDocument/hover", json!({}));
     assert_eq!(response["error"]["code"], -32601);
@@ -141,6 +184,7 @@ fn test_session() {
         "textDocument/didClose",
         json!({ "textDocument": { "uri": URI } }),
     );
+    assert_eq!(diagnostics(&client), json!([]));
     assert_eq!(highlighting(&client), Value::Null);
 
     request(&client, "shutdown", Value::Null);

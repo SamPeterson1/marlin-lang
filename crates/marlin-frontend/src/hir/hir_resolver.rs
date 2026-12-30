@@ -192,6 +192,7 @@ impl<'ctx> HirResolver<'ctx> {
                         panic!("Function {} is defined twice", fn_item.name.inner)
                     }
                 }
+                ProgramItem::Error => panic!("cannot resolve an item that didn't parse"),
             }
         }
 
@@ -210,7 +211,7 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `item`: the item.
     ///
     /// # Panics
-    /// If the item has an error.
+    /// If the item didn't parse, or has an error.
     fn resolve_item(
         &mut self,
         item: SimpleSpanned<ast::ProgramItem, Position>,
@@ -218,6 +219,7 @@ impl<'ctx> HirResolver<'ctx> {
         Spanned {
             inner: match item.inner {
                 ProgramItem::Fn(fn_item) => hir::ProgramItem::Fn(self.resolve_fn(fn_item)),
+                ProgramItem::Error => panic!("cannot resolve an item that didn't parse"),
             },
             span: item.span,
         }
@@ -297,7 +299,7 @@ impl<'ctx> HirResolver<'ctx> {
     /// The statement, or `None` if it is empty.
     ///
     /// # Panics
-    /// If the statement is a `result`, or has an error.
+    /// If the statement is a `result`, didn't parse, or has an error.
     fn resolve_statement(
         &mut self,
         statement: SimpleSpanned<ast::Statement, Position>,
@@ -315,6 +317,7 @@ impl<'ctx> HirResolver<'ctx> {
                 panic!("`result` must be the last statement in its block")
             }
             ast::Statement::Empty => return None,
+            ast::Statement::Error => panic!("cannot resolve a statement that didn't parse"),
         };
         Some(Spanned { inner, span: statement.span })
     }

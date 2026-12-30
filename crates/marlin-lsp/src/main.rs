@@ -14,6 +14,7 @@
 // Modules
 // -----------------------------------------------------------------------------
 
+mod diagnostics;
 mod semantic_tokens;
 mod server;
 

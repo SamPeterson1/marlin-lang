@@ -531,9 +531,13 @@ fn test_display() {
         (Token::RightSquare, "]"),
         (Token::LeftParen, "("),
         (Token::RightParen, ")"),
-        // the rest are shown as their variant
-        (Token::Plus, "Plus"),
-        (Token::IntLiteral((5, None)), "IntLiteral((5, None))"),
+        (Token::Plus, "+"),
+        (Token::Let, "let"),
+        (Token::Result(2), "result!!"),
+        (Token::IntLiteral((5, None)), "5"),
+        (Token::IntLiteral((5, Some(IntSuffix::I64))), "5i64"),
+        (Token::StringLiteral("a\n".to_string()), r#""a\n""#),
+        (Token::Identifier("a".to_string()), "a"),
     ];
 
     for (token, expected) in cases {
