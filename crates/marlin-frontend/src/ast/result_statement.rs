@@ -20,6 +20,8 @@
 
 use chumsky::prelude::*;
 #[cfg(test)]
+use rand::RngExt;
+#[cfg(test)]
 use rand::rngs::StdRng;
 
 use crate::ast::TokenIter;
@@ -63,6 +65,9 @@ impl ResultStatement {
 
 #[cfg(test)]
 impl ResultStatement {
+    /// The most `!`s a random `result` has.
+    const MAX_EXITS: usize = 3;
+
     /// Generates a random `result`.
     ///
     /// # Arguments
@@ -70,7 +75,7 @@ impl ResultStatement {
     /// - `depth`: how deeply the expressions in it may nest.
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
         Self {
-            depth: 0,
+            depth: rng.random_range(0..=Self::MAX_EXITS),
             expr: zero_spanned(Box::new(Expr::random(rng, depth))),
         }
     }

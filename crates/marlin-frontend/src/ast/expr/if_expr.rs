@@ -38,10 +38,10 @@ use crate::tree;
 // -----------------------------------------------------------------------------
 
 /// AST node for one branch of an if expression: an `if` or an `else if`.
-pub type IfBranch = tree::IfBranch<Expr, Statement>;
+pub type IfBranch = tree::IfBranch<Expr, BlockExpr>;
 
 /// AST node for an if expression.
-pub type IfExpr = tree::IfExpr<Expr, Statement>;
+pub type IfExpr = tree::IfExpr<Expr, BlockExpr>;
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -58,12 +58,12 @@ impl IfExpr {
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside the bodies.
-    /// - `expr`: the expression parser, for the conditions and the `result`s of the bodies.
+    /// - `expr`: the expression parser, for the conditions.
     pub fn parser<'src, I: TokenIter<'src>>(
         statement: parser!(Statement),
         expr: parser!(Expr),
     ) -> parser!(Self) {
-        let block = BlockExpr::parser(statement, expr.clone())
+        let block = BlockExpr::parser(statement)
             .spanned()
             .boxed();
 

@@ -94,45 +94,36 @@ pub struct ResultStatement<R> {
     pub expr: SimpleSpanned<Box<R>, Position>,
 }
 
-/// A block expression, with statements of type `S` and a `result` value of type `R`.
+/// One branch of an if expression, an `if` or an `else if`, with a condition of type `R` and a
+/// body of type `B`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BlockExpr<R, S> {
-    /// The statements in the block, in order, without its `result`.
-    pub statements: Vec<SimpleSpanned<S, Position>>,
-    /// The `result` at the end of the block, if any.
-    pub result: Option<SimpleSpanned<ResultStatement<R>, Position>>,
-}
-
-/// One branch of an if expression, an `if` or an `else if`, with a condition of type `R` and
-/// statements of type `S`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct IfBranch<R, S> {
+pub struct IfBranch<R, B> {
     /// The condition.
     pub condition: SimpleSpanned<Box<R>, Position>,
     /// The block run when the condition is true.
-    pub body: SimpleSpanned<BlockExpr<R, S>, Position>,
+    pub body: SimpleSpanned<B, Position>,
 }
 
-/// An if expression, with conditions of type `R` and statements of type `S`.
+/// An if expression, with conditions of type `R` and blocks of type `B`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct IfExpr<R, S> {
+pub struct IfExpr<R, B> {
     /// The `if` branch, then each `else if`, tried in order.
-    pub branches: Vec<SimpleSpanned<IfBranch<R, S>, Position>>,
+    pub branches: Vec<SimpleSpanned<IfBranch<R, B>, Position>>,
     /// The `else` block, if any.
-    pub otherwise: Option<SimpleSpanned<BlockExpr<R, S>, Position>>,
+    pub otherwise: Option<SimpleSpanned<B, Position>>,
 }
 
-/// A loop expression, with a condition of type `R` and statements of type `S`.
+/// A loop expression, with a condition of type `R` and blocks of type `B`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LoopExpr<R, S> {
+pub struct LoopExpr<R, B> {
     /// Checked before each iteration; the loop ends once it is false.
     pub condition: Option<SimpleSpanned<Box<R>, Position>>,
     /// The loop body. It is the loop's block itself, not a block of its own, so a `result` in it exits
     /// the loop.
-    pub body: SimpleSpanned<BlockExpr<R, S>, Position>,
+    pub body: SimpleSpanned<B, Position>,
     /// The `else` block of a `while`, if any: run when the loop ends because its condition is false, not
     /// because of a `result`. Always `None` for a `loop`.
-    pub otherwise: Option<SimpleSpanned<BlockExpr<R, S>, Position>>,
+    pub otherwise: Option<SimpleSpanned<B, Position>>,
 }
 
 // -----------------------------------------------------------------------------

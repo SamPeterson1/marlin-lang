@@ -34,8 +34,8 @@ use marlin_frontend::compiler::mir::MirFunction;
 use marlin_frontend::compiler::mir::MirLValueId;
 use marlin_frontend::compiler::mir::MirRValueId;
 use marlin_frontend::compiler::mir::UnaryOperator;
-use marlin_frontend::compiler::resolver::ResolvedType;
-use marlin_frontend::compiler::resolver::Ty;
+use marlin_frontend::compiler::types::ResolvedType;
+use marlin_frontend::compiler::types::Ty;
 use marlin_frontend::lexer::FloatSuffix;
 
 use crate::vx_asm::Assembler;

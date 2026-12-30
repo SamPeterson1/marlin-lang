@@ -506,7 +506,7 @@ impl PrimaryExpr {
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside loops, `if`s and blocks.
-    /// - `expr`: the expression parser, for the expressions inside calls, conditions, `result`s and parentheses.
+    /// - `expr`: the expression parser, for the expressions inside calls, conditions and parentheses.
     pub fn parser<'src, I: TokenIter<'src>>(
         statement: parser!(Statement),
         expr: parser!(Expr),
@@ -518,7 +518,7 @@ impl PrimaryExpr {
             IfExpr::parser(statement.clone(), expr.clone())
                 .spanned()
                 .map(Self::If),
-            BlockExpr::parser(statement, expr.clone())
+            BlockExpr::parser(statement)
                 .spanned()
                 .map(Self::Block),
             LiteralExpr::parser()

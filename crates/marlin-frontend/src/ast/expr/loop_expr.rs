@@ -38,7 +38,7 @@ use crate::tree;
 // -----------------------------------------------------------------------------
 
 /// AST node for a loop expression.
-pub type LoopExpr = tree::LoopExpr<Expr, Statement>;
+pub type LoopExpr = tree::LoopExpr<Expr, BlockExpr>;
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -56,12 +56,12 @@ impl LoopExpr {
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside the blocks.
-    /// - `expr`: the expression parser, for a `while` condition and the `result`s of the blocks.
+    /// - `expr`: the expression parser, for a `while` condition.
     pub fn parser<'src, I: TokenIter<'src>>(
         statement: parser!(Statement),
         expr: parser!(Expr),
     ) -> parser!(Self) {
-        let block = BlockExpr::parser(statement, expr.clone())
+        let block = BlockExpr::parser(statement)
             .spanned()
             .boxed();
 

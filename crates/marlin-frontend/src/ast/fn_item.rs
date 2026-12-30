@@ -26,7 +26,6 @@ use rand::RngExt;
 use rand::rngs::StdRng;
 
 use crate::ast::BlockExpr;
-use crate::ast::Expr;
 use crate::ast::ParsedType;
 use crate::ast::TokenIter;
 use crate::ast::statement::Statement;
@@ -72,7 +71,6 @@ impl FnItem {
     /// param  = Identifier ":" ParsedType ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         let statement = Statement::parser();
-        let expr = Expr::parser(statement.clone());
 
         just(Token::Fn)
             .ignore_then(
@@ -93,7 +91,7 @@ impl FnItem {
             .then_ignore(just(Token::RightParen))
             .then_ignore(just(Token::Arrow))
             .then(ParsedType::parser().spanned())
-            .then(BlockExpr::parser(statement, expr).spanned())
+            .then(BlockExpr::parser(statement).spanned())
             .map(|(((name, args), ret_ty), body)| FnItem { name, args, ret_ty, body })
     }
 }

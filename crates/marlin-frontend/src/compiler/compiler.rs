@@ -3,7 +3,7 @@
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
-// Lowers the syntax tree to MIR.
+// Lowers the HIR to MIR.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -20,30 +20,12 @@
 
 use std::collections::HashMap;
 
-use crate::ast::AssignmentExpr;
+use chumsky::span::SimpleSpanned;
+
 use crate::ast::BasicType;
-use crate::ast::BinaryExpr;
 use crate::ast::BinaryOperator;
-use crate::ast::BlockExpr;
-use crate::ast::CallExpr;
-use crate::ast::CastExpr;
-use crate::ast::DeclarationStatement;
-use crate::ast::Expr;
-use crate::ast::FnItem;
-use crate::ast::IfExpr;
-use crate::ast::IndexExpr;
 use crate::ast::Literal;
-use crate::ast::LiteralExpr;
-use crate::ast::LoopExpr;
-use crate::ast::PrimaryExpr;
-use crate::ast::Program;
-use crate::ast::ProgramItem;
-use crate::ast::ResultStatement;
-use crate::ast::Statement;
-use crate::ast::UnaryExpr;
 use crate::ast::UnaryOperator;
-use crate::ast::VarExpr;
-use crate::ast::VarId;
 use crate::compiler::CompilerContext;
 use crate::compiler::mir;
 use crate::compiler::mir::BlockTerminator;
@@ -54,21 +36,36 @@ use crate::compiler::mir::MirBlockId;
 use crate::compiler::mir::MirFunctionBuilder;
 use crate::compiler::mir::MirLValueId;
 use crate::compiler::mir::MirRValueId;
-use crate::compiler::resolver::Ty;
-use crate::compiler::resolver::TypeArena;
+use crate::compiler::types::Ty;
+use crate::hir::AssignmentExpr;
+use crate::hir::BinaryExpr;
+use crate::hir::BlockExpr;
+use crate::hir::CallExpr;
+use crate::hir::CastExpr;
+use crate::hir::DeclarationStatement;
+use crate::hir::FnItem;
+use crate::hir::IfExpr;
+use crate::hir::IndexExpr;
+use crate::hir::LValue;
+use crate::hir::LValueKind;
+use crate::hir::LoopExpr;
+use crate::hir::Program;
+use crate::hir::ProgramItem;
+use crate::hir::RValue;
+use crate::hir::RValueKind;
+use crate::hir::ResultStatement;
+use crate::hir::Statement;
+use crate::hir::UnaryExpr;
+use crate::hir::VarId;
+use crate::lexer::Position;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
+/// Lowers a program to MIR.
 pub struct Compiler<'ctx> {
     ctx: CompilerContext<'ctx>,
-}
-
-#[derive(Clone, Copy)]
-enum ExitKind {
-    LValue,
-    RValue,
 }
 
 /// Lowers the body of one function to MIR.
@@ -76,103 +73,68 @@ struct FnCompiler<'ctx> {
     ctx: &'ctx CompilerContext<'ctx>,
     fn_builder: MirFunctionBuilder<'ctx>,
     vars: HashMap<VarId, MirLValueId>,
-    exits: Vec<(MirLValueId, MirBlockId, ExitKind)>,
+    /// For each block that a `result` can exit, innermost last: where its value is stored, and the MIR
+    /// block to jump to.
+    exits: Vec<(MirLValueId, MirBlockId)>,
 }
 
 /// A builder with no chained blocks, which is what every `compile_*` function takes and returns.
 type BlockBuilder<'ctx> = MirBlockBuilder<'ctx, ()>;
 
-struct LValue;
-struct RValue;
-
 // -----------------------------------------------------------------------------
 // Traits
 // -----------------------------------------------------------------------------
-
-trait ValueCategory {
-    type MirValue: Copy;
-    const EXIT_KIND: ExitKind;
-
-    fn from_lvalue(builder: &mut BlockBuilder, lvalue: MirLValueId) -> Self::MirValue;
-
-    fn from_rvalue(value: MirRValueId) -> Self::MirValue;
-
-    fn block_slot_type(ty: Ty, arena: &TypeArena) -> Ty;
-
-    fn block_result(builder: &mut BlockBuilder, rvalue: MirRValueId) -> Self::MirValue;
-}
 
 // -----------------------------------------------------------------------------
 // Impls
 // -----------------------------------------------------------------------------
 
-impl ValueCategory for LValue {
-    type MirValue = MirLValueId;
-    const EXIT_KIND: ExitKind = ExitKind::LValue;
-
-    fn from_lvalue(_builder: &mut BlockBuilder, lvalue: MirLValueId) -> MirLValueId {
-        lvalue
-    }
-
-    fn from_rvalue(_value: MirRValueId) -> MirLValueId {
-        unreachable!("the type checker only allows lvalues here")
-    }
-
-    fn block_slot_type(ty: Ty, arena: &TypeArena) -> Ty {
-        arena.ptr(ty)
-    }
-
-    fn block_result(builder: &mut BlockBuilder, rvalue: MirRValueId) -> MirLValueId {
-        builder.build_deref(rvalue)
-    }
-}
-
-impl ValueCategory for RValue {
-    type MirValue = MirRValueId;
-    const EXIT_KIND: ExitKind = ExitKind::RValue;
-
-    fn from_lvalue(builder: &mut BlockBuilder, lvalue: MirLValueId) -> MirRValueId {
-        builder.build_load(lvalue)
-    }
-
-    fn from_rvalue(value: MirRValueId) -> MirRValueId {
-        value
-    }
-
-    fn block_slot_type(ty: Ty, _arena: &TypeArena) -> Ty {
-        ty
-    }
-
-    fn block_result(_builder: &mut BlockBuilder, rvalue: MirRValueId) -> MirRValueId {
-        rvalue
-    }
-}
-
 impl Compiler<'_> {
-    pub fn compile<'ctx>(program: &mut Program, ctx: CompilerContext<'ctx>) {
+    /// Lowers a program to MIR, which is added to the context.
+    ///
+    /// # Arguments
+    /// - `program`: the program.
+    /// - `ctx`: the context that the program was resolved with.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let hir = HirResolver::resolve(program, ctx);
+    /// Compiler::compile(&hir, ctx);
+    /// let main = &ctx.mir_context.fns()["main"];
+    /// ```
+    pub fn compile<'ctx>(program: &Program, ctx: CompilerContext<'ctx>) {
         let compiler = Compiler::<'ctx> { ctx };
         compiler.compile_program(program);
     }
 }
 
 impl Compiler<'_> {
-    fn compile_program(&self, program: &mut Program) {
-        for item in &mut program.items {
+    /// Lowers every item of a program.
+    ///
+    /// # Arguments
+    /// - `program`: the program.
+    fn compile_program(&self, program: &Program) {
+        for item in &program.items {
             self.compile_item(item);
         }
     }
 
-    fn compile_item(&self, item: &mut ProgramItem) {
+    /// Lowers a top-level item.
+    ///
+    /// # Arguments
+    /// - `item`: the item.
+    fn compile_item(&self, item: &ProgramItem) {
         match item {
             ProgramItem::Fn(fn_item) => self.compile_fn(fn_item),
         }
     }
 
-    fn compile_fn(&self, fn_item: &mut FnItem) {
-        let ret_ty = self
-            .ctx
-            .type_arena
-            .resolve_type(&fn_item.ret_ty);
+    /// Lowers a function.
+    ///
+    /// # Arguments
+    /// - `fn_item`: the function.
+    fn compile_fn(&self, fn_item: &FnItem) {
+        let ret_ty = fn_item.ret_ty.inner;
         let (fn_builder, builder) = self.ctx.mir_context.start_fn(ret_ty);
 
         let mut compiler = FnCompiler {
@@ -182,19 +144,12 @@ impl Compiler<'_> {
             exits: vec![],
         };
 
-        for (_, arg_id, arg_ty) in &fn_item.args {
-            let ty = self
-                .ctx
-                .type_arena
-                .resolve_type(&arg_ty.inner);
-            let arg = compiler.fn_builder.build_arg(ty);
-            compiler
-                .vars
-                .insert(arg_id.unwrap(), arg);
+        for (_, ty, id) in &fn_item.args {
+            let arg = compiler.fn_builder.build_arg(ty.inner);
+            compiler.vars.insert(*id, arg);
         }
 
-        let (builder, body_val) =
-            compiler.compile_block::<RValue>(builder, &mut fn_item.body.inner);
+        let (builder, body_val) = compiler.compile_block(builder, &fn_item.body, ret_ty);
         compiler
             .fn_builder
             .finish(fn_item.name.inner.clone(), builder, body_val);
@@ -202,183 +157,196 @@ impl Compiler<'_> {
 }
 
 impl<'ctx> FnCompiler<'ctx> {
-    fn compile_block<T: ValueCategory>(
+    /// Lowers a block.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `block`: the block.
+    /// - `ty`: the type that the block yields.
+    ///
+    /// # Returns
+    /// The builder, and the value that the block yields.
+    fn compile_block(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        block: &mut BlockExpr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        let block_slot_ty = T::block_slot_type(block.ty.unwrap(), self.ctx.type_arena);
-        let exit_val = self
-            .fn_builder
-            .build_variable(block_slot_ty);
-
-        let (mut builder, ()) = self.compile_block_2::<T>(builder, block, exit_val, None);
-
-        let result_rvalue = builder.build_load(exit_val);
-        let result = T::block_result(&mut builder, result_rvalue);
+        block: &BlockExpr,
+        ty: Ty,
+    ) -> (BlockBuilder<'ctx>, MirRValueId) {
+        let exit_val = self.fn_builder.build_variable(ty);
+        let mut builder = self.compile_block_into(builder, block, exit_val, None);
+        let result = builder.build_load(exit_val);
         (builder, result)
     }
 
-    fn compile_block_2<T: ValueCategory>(
+    /// Lowers a block, and stores the value it yields.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `block`: the block.
+    /// - `exit_val`: where to store the value.
+    /// - `exit_dest`: where a `result` jumps to, or `None` for right after the block.
+    ///
+    /// # Returns
+    /// The builder, right after the block. That is where the end of the block goes, even if `exit_dest` is
+    /// somewhere else.
+    fn compile_block_into(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        block: &mut BlockExpr,
+        block: &BlockExpr,
         exit_val: MirLValueId,
         exit_dest: Option<MirBlockId>,
-    ) -> (BlockBuilder<'ctx>, ()) {
+    ) -> BlockBuilder<'ctx> {
         let (builder, next) = builder.chain();
 
         self.exits
-            .push((exit_val, exit_dest.unwrap_or(next), T::EXIT_KIND));
+            .push((exit_val, exit_dest.unwrap_or(next)));
 
         let (builder, terminator) = builder.with_inner(|mut builder| {
-            let mut terminator = None;
-
-            for statement in &mut block.statements {
-                if terminator.is_some() {
-                    panic!("Dead code in block after result statement");
-                }
-
-                match &mut statement.inner {
-                    Statement::Declaration(declaration) => {
-                        (builder, ()) = self.compile_declaration(builder, declaration);
-                    }
-                    Statement::Empty => {}
-                    Statement::Expr(expr) => {
-                        (builder, _) = self.compile_expr::<RValue>(builder, expr);
-                    }
-                    Statement::Result(result) => {
-                        let (result_builder, exit) = self.compile_result(builder, result);
-                        builder = result_builder;
-                        terminator = Some(exit);
-                    }
-                }
+            for statement in &block.statements {
+                builder = self.compile_statement(builder, &statement.inner);
             }
 
-            (builder, terminator)
+            match &block.result {
+                Some(result) => self.compile_result(builder, result),
+                None => (builder, BlockTerminator::jump(next)),
+            }
         });
 
         self.exits.pop().unwrap();
 
-        (
-            builder.finish(terminator.unwrap_or(BlockTerminator::jump(next))),
-            (),
-        )
+        builder.finish(terminator)
     }
 
-    /// Gets the type of the address of an lvalue.
+    /// Lowers a statement.
     ///
     /// # Arguments
-    /// - `lvalue`: the lvalue.
-    ///
-    /// # Returns
-    /// The type of a pointer to it.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// let address = builder.build_address_of(lvalue, self.address_type(lvalue));
-    /// ```
-    fn address_type(&self, lvalue: MirLValueId) -> Ty {
-        self.ctx
-            .type_arena
-            .ptr(self.ctx.mir_context.lvalue(lvalue).ty)
-    }
-
-    fn compile_declaration(
+    /// - `builder`: the builder.
+    /// - `statement`: the statement.
+    fn compile_statement(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        declaration: &mut DeclarationStatement,
-    ) -> (BlockBuilder<'ctx>, ()) {
-        let declaration_ty = self
-            .ctx
-            .type_arena
-            .resolve_type(&declaration.declaration_type);
-        let var = self
-            .fn_builder
-            .build_variable(declaration_ty);
-        self.vars
-            .insert(declaration.id.unwrap(), var);
-
-        let Some(expr) = &mut declaration.expr else {
-            return (builder, ());
-        };
-
-        let (mut builder, value) = self.compile_expr::<RValue>(builder, &mut expr.inner);
-        builder.build_store(var, value);
-        (builder, ())
-    }
-
-    fn compile_result(
-        &mut self,
-        builder: BlockBuilder<'ctx>,
-        result: &mut ResultStatement,
-    ) -> (BlockBuilder<'ctx>, BlockTerminator) {
-        let (block_value, block_exit, exit_kind) =
-            self.exits[self.exits.len() - (result.depth + 1)];
-
-        let (mut builder, exit_value) = match exit_kind {
-            ExitKind::LValue => {
-                let (mut builder, lvalue) =
-                    self.compile_expr::<LValue>(builder, &mut result.expr.inner);
-                let addr_ty = self.address_type(lvalue);
-                let addr = builder.build_address_of(lvalue, addr_ty);
-                (builder, addr)
-            }
-            ExitKind::RValue => self.compile_expr::<RValue>(builder, &mut result.expr.inner),
-        };
-
-        builder.build_store(block_value, exit_value);
-        (builder, BlockTerminator::jump(block_exit))
-    }
-
-    fn compile_expr<T: ValueCategory>(
-        &mut self,
-        mut builder: BlockBuilder<'ctx>,
-        expr: &mut Expr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        match expr {
-            Expr::Primary(primary_expr) => match &mut primary_expr.inner {
-                PrimaryExpr::Var(var_expr) => {
-                    let value = self.compile_var::<T>(&mut builder, var_expr);
-                    (builder, value)
-                }
-                PrimaryExpr::Literal(literal_expr) => {
-                    let value = self.compile_literal(&mut builder, literal_expr);
-                    (builder, T::from_rvalue(value))
-                }
-                PrimaryExpr::Parens(expr) => self.compile_expr::<T>(builder, &mut expr.inner),
-                PrimaryExpr::Block(block_expr) => {
-                    self.compile_block::<T>(builder, &mut block_expr.inner)
-                }
-                PrimaryExpr::Call(call_expr) => {
-                    let (builder, value) = self.compile_call(builder, &mut call_expr.inner);
-                    (builder, T::from_rvalue(value))
-                }
-                PrimaryExpr::If(if_expr) => self.compile_if::<T>(builder, &mut if_expr.inner),
-                PrimaryExpr::Loop(loop_epxr) => {
-                    self.compile_loop::<T>(builder, &mut loop_epxr.inner)
-                }
-            },
-            Expr::Assignment(assignment_expr) => {
-                self.compile_assignment::<T>(builder, assignment_expr)
-            }
-            Expr::Index(index_expr) => self.compile_index::<T>(builder, &mut index_expr.inner),
-            Expr::Cast(cast_expr) => {
-                let (builder, value) = self.compile_cast(builder, &mut cast_expr.inner);
-                (builder, T::from_rvalue(value))
-            }
-            Expr::Unary(unary_expr) => self.compile_unary::<T>(builder, &mut unary_expr.inner),
-            Expr::Binary(binary_expr) => {
-                let (builder, value) = self.compile_binary(builder, &mut binary_expr.inner);
-                (builder, T::from_rvalue(value))
-            }
+        statement: &Statement,
+    ) -> BlockBuilder<'ctx> {
+        match statement {
+            Statement::Declaration(declaration) => self.compile_declaration(builder, declaration),
+            Statement::Expr(expr) => self.compile_rvalue(builder, expr).0,
         }
     }
 
+    /// Lowers a declaration.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `declaration`: the declaration.
+    fn compile_declaration(
+        &mut self,
+        builder: BlockBuilder<'ctx>,
+        declaration: &DeclarationStatement,
+    ) -> BlockBuilder<'ctx> {
+        let var = self
+            .fn_builder
+            .build_variable(declaration.declaration_type.inner);
+        self.vars.insert(declaration.id, var);
+
+        let Some(expr) = &declaration.expr else {
+            return builder;
+        };
+
+        let (mut builder, value) = self.compile_rvalue(builder, expr);
+        builder.build_store(var, value);
+        builder
+    }
+
+    /// Lowers a `result`: stores its value for the block that it exits.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `result`: the `result`.
+    ///
+    /// # Returns
+    /// The builder, and the terminator that exits the block.
+    fn compile_result(
+        &mut self,
+        builder: BlockBuilder<'ctx>,
+        result: &ResultStatement,
+    ) -> (BlockBuilder<'ctx>, BlockTerminator) {
+        let (exit_val, exit_dest) = self.exits[self.exits.len() - (result.depth + 1)];
+
+        let (mut builder, value) = self.compile_rvalue(builder, &result.expr);
+        builder.build_store(exit_val, value);
+        (builder, BlockTerminator::jump(exit_dest))
+    }
+
+    /// Lowers an lvalue, without reading it.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `lvalue`: the lvalue.
+    fn compile_lvalue(
+        &mut self,
+        builder: BlockBuilder<'ctx>,
+        lvalue: &LValue,
+    ) -> (BlockBuilder<'ctx>, MirLValueId) {
+        match &lvalue.kind {
+            LValueKind::Var(var) => (builder, self.vars[&var.id]),
+            LValueKind::Deref(pointer) => {
+                let (mut builder, pointer) = self.compile_rvalue(builder, pointer);
+                let result = builder.build_deref(pointer);
+                (builder, result)
+            }
+            LValueKind::Index(index) => self.compile_index(builder, index, lvalue.ty),
+            LValueKind::Assign(assignment) => self.compile_assignment(builder, assignment),
+        }
+    }
+
+    /// Lowers an rvalue.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `rvalue`: the rvalue.
+    fn compile_rvalue(
+        &mut self,
+        builder: BlockBuilder<'ctx>,
+        rvalue: &RValue,
+    ) -> (BlockBuilder<'ctx>, MirRValueId) {
+        let ty = rvalue.ty;
+        match &rvalue.kind {
+            RValueKind::Load(lvalue) => {
+                let (mut builder, lvalue) = self.compile_lvalue(builder, lvalue);
+                let result = builder.build_load(lvalue);
+                (builder, result)
+            }
+            RValueKind::AddressOf(lvalue) => {
+                let (mut builder, lvalue) = self.compile_lvalue(builder, lvalue);
+                let result = builder.build_address_of(lvalue, ty);
+                (builder, result)
+            }
+            RValueKind::Literal(literal) => {
+                let mut builder = builder;
+                let result = builder.build_constant(literal.inner.clone(), ty);
+                (builder, result)
+            }
+            RValueKind::Binary(binary) => self.compile_binary(builder, binary, ty),
+            RValueKind::Unary(unary) => self.compile_unary(builder, unary),
+            RValueKind::Cast(cast) => self.compile_cast(builder, cast),
+            RValueKind::Call(call) => self.compile_call(builder, call, ty),
+            RValueKind::Block(block) => self.compile_block(builder, block, ty),
+            RValueKind::If(if_expr) => self.compile_if(builder, if_expr, ty),
+            RValueKind::Loop(loop_expr) => self.compile_loop(builder, loop_expr, ty),
+        }
+    }
+
+    /// Lowers a binary expression.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `binary_expr`: the binary expression.
+    /// - `ty`: its type.
     fn compile_binary(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        binary_expr: &mut BinaryExpr,
+        binary_expr: &BinaryExpr,
+        ty: Ty,
     ) -> (BlockBuilder<'ctx>, MirRValueId) {
         /*
         left:
@@ -399,13 +367,10 @@ impl<'ctx> FnCompiler<'ctx> {
         let (builder, right_block) = builder.chain();
         let (builder, short_block) = builder.chain();
 
-        let result_slot = self
-            .fn_builder
-            .build_variable(binary_expr.ty.unwrap());
+        let result_slot = self.fn_builder.build_variable(ty);
 
-        let (mut builder, left) = builder.with_inner(|builder| {
-            self.compile_expr::<RValue>(builder, &mut binary_expr.left.inner)
-        });
+        let (mut builder, left) =
+            builder.with_inner(|builder| self.compile_rvalue(builder, &binary_expr.left));
 
         let short_circuit_condition = match &binary_expr.operator.inner {
             BinaryOperator::And => builder.build_unary(left, mir::UnaryOperator::Not),
@@ -427,9 +392,8 @@ impl<'ctx> FnCompiler<'ctx> {
         builder.build_store(result_slot, left);
         let builder = builder.finish(BlockTerminator::Jump(JumpInstruction { dest: merge_block }));
 
-        let (mut builder, right) = builder.with_inner(|builder| {
-            self.compile_expr::<RValue>(builder, &mut binary_expr.right.inner)
-        });
+        let (mut builder, right) =
+            builder.with_inner(|builder| self.compile_rvalue(builder, &binary_expr.right));
 
         let result = builder.build_binary(
             left,
@@ -452,7 +416,7 @@ impl<'ctx> FnCompiler<'ctx> {
                 BinaryOperator::LeftShift => mir::BinaryOperator::Shl,
                 BinaryOperator::RightShift => mir::BinaryOperator::Shr,
             },
-            binary_expr.ty.unwrap(),
+            ty,
         );
         builder.build_store(result_slot, result);
         let mut builder =
@@ -462,97 +426,90 @@ impl<'ctx> FnCompiler<'ctx> {
         (builder, result_value)
     }
 
-    fn compile_unary<T: ValueCategory>(
+    /// Lowers a unary expression.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `unary_expr`: the unary expression.
+    fn compile_unary(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        unary_expr: &mut UnaryExpr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        match unary_expr.operator.inner {
-            UnaryOperator::AddressOf => {
-                let (mut builder, lvalue) =
-                    self.compile_expr::<LValue>(builder, &mut unary_expr.expr.inner);
-                let ptr_ty = self.address_type(lvalue);
-                let addr_rvalue = builder.build_address_of(lvalue, ptr_ty);
-                (builder, T::from_rvalue(addr_rvalue))
-            }
-            UnaryOperator::Deref => {
-                let (mut builder, ptr) =
-                    self.compile_expr::<RValue>(builder, &mut unary_expr.expr.inner);
-                let deref_lvalue = builder.build_deref(ptr);
-                let deref_value = T::from_lvalue(&mut builder, deref_lvalue);
-                (builder, deref_value)
-            }
-            UnaryOperator::Not | UnaryOperator::BitwiseNot => {
-                let (mut builder, operand) =
-                    self.compile_expr::<RValue>(builder, &mut unary_expr.expr.inner);
-                let result = builder.build_unary(operand, mir::UnaryOperator::Not);
-                (builder, T::from_rvalue(result))
-            }
-            UnaryOperator::Negative => {
-                let (mut builder, operand) =
-                    self.compile_expr::<RValue>(builder, &mut unary_expr.expr.inner);
-                let result = builder.build_unary(operand, mir::UnaryOperator::Neg);
-                (builder, T::from_rvalue(result))
-            }
-        }
+        unary_expr: &UnaryExpr,
+    ) -> (BlockBuilder<'ctx>, MirRValueId) {
+        let (mut builder, operand) = self.compile_rvalue(builder, &unary_expr.expr);
+        let operator = match unary_expr.operator.inner {
+            UnaryOperator::Not | UnaryOperator::BitwiseNot => mir::UnaryOperator::Not,
+            UnaryOperator::Negative => mir::UnaryOperator::Neg,
+        };
+        let result = builder.build_unary(operand, operator);
+        (builder, result)
     }
 
+    /// Lowers a cast.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `cast_expr`: the cast.
     fn compile_cast(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        cast_expr: &mut CastExpr,
+        cast_expr: &CastExpr,
     ) -> (BlockBuilder<'ctx>, MirRValueId) {
-        let (mut builder, operand) =
-            self.compile_expr::<RValue>(builder, &mut cast_expr.expr.inner);
-        let result = builder.build_cast(operand, cast_expr.ty.unwrap());
+        let (mut builder, operand) = self.compile_rvalue(builder, &cast_expr.expr);
+        let result = builder.build_cast(operand, cast_expr.cast_ty.inner);
         (builder, result)
     }
 
-    fn compile_index<T: ValueCategory>(
+    /// Lowers an index expression, without reading the element.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `index_expr`: the index expression.
+    /// - `ty`: the type of the element.
+    fn compile_index(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        index_expr: &mut IndexExpr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        let (builder, base) = self.compile_expr::<LValue>(builder, &mut index_expr.base.inner);
-        let (mut builder, index) =
-            self.compile_expr::<RValue>(builder, &mut index_expr.index.inner);
-
-        let elem_ty = self
-            .ctx
-            .type_arena
-            .element(self.ctx.mir_context.lvalue(base).ty)
-            .expect("Checked by type checker");
-
-        let index_lvalue = builder.build_index(base, index, elem_ty);
-        let result = T::from_lvalue(&mut builder, index_lvalue);
+        index_expr: &IndexExpr,
+        ty: Ty,
+    ) -> (BlockBuilder<'ctx>, MirLValueId) {
+        let (builder, base) = self.compile_lvalue(builder, &index_expr.base);
+        let (mut builder, index) = self.compile_rvalue(builder, &index_expr.index);
+        let result = builder.build_index(base, index, ty);
         (builder, result)
     }
 
-    fn compile_assignment<T: ValueCategory>(
+    /// Lowers an assignment.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `assignment_expr`: the assignment.
+    ///
+    /// # Returns
+    /// The builder, and the lvalue assigned to.
+    fn compile_assignment(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        assignment_expr: &mut AssignmentExpr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        let (builder, assignee) =
-            self.compile_expr::<LValue>(builder, &mut assignment_expr.assignee.inner);
-        let (mut builder, value) =
-            self.compile_expr::<RValue>(builder, &mut assignment_expr.expr.inner);
-
+        assignment_expr: &AssignmentExpr,
+    ) -> (BlockBuilder<'ctx>, MirLValueId) {
+        let (builder, assignee) = self.compile_lvalue(builder, &assignment_expr.assignee);
+        let (mut builder, value) = self.compile_rvalue(builder, &assignment_expr.expr);
         builder.build_store(assignee, value);
-
-        let result = T::from_lvalue(&mut builder, assignee);
-        (builder, result)
+        (builder, assignee)
     }
 
-    fn compile_loop<T: ValueCategory>(
+    /// Lowers a loop.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `loop_expr`: the loop.
+    /// - `ty`: the type that it yields.
+    fn compile_loop(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        loop_expr: &mut LoopExpr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        let block_slot_ty = T::block_slot_type(loop_expr.ty.unwrap(), self.ctx.type_arena);
-        let exit_val = self
-            .fn_builder
-            .build_variable(block_slot_ty);
+        loop_expr: &LoopExpr,
+        ty: Ty,
+    ) -> (BlockBuilder<'ctx>, MirRValueId) {
+        let exit_val = self.fn_builder.build_variable(ty);
 
         // chained in reverse: the last one is built first
         let (builder, merge_block) = builder.chain();
@@ -563,9 +520,9 @@ impl<'ctx> FnCompiler<'ctx> {
         let builder = builder.finish(BlockTerminator::jump(condition_block));
 
         // condition
-        let (builder, terminator) = if let Some(condition) = &mut loop_expr.condition {
-            let (builder, condition_val) = builder
-                .with_inner(|builder| self.compile_expr::<RValue>(builder, &mut condition.inner));
+        let (builder, terminator) = if let Some(condition) = &loop_expr.condition {
+            let (builder, condition_val) =
+                builder.with_inner(|builder| self.compile_rvalue(builder, condition));
             (
                 builder,
                 BlockTerminator::branch(condition_val, loop_body_block, else_block),
@@ -577,45 +534,44 @@ impl<'ctx> FnCompiler<'ctx> {
 
         // loop body
         let (builder, ()) = builder.with_inner(|builder| {
-            let body = &mut loop_expr.body.inner;
-            self.compile_block_2::<T>(builder, body, exit_val, Some(merge_block))
+            let builder =
+                self.compile_block_into(builder, &loop_expr.body, exit_val, Some(merge_block));
+            (builder, ())
         });
-        let mut builder = builder.finish(BlockTerminator::jump(condition_block));
+        let builder = builder.finish(BlockTerminator::jump(condition_block));
 
         // else
-        if let Some(otherwise) = &mut loop_expr.otherwise {
-            (builder, ()) = builder.with_inner(|builder| {
-                self.compile_block_2::<T>(builder, &mut otherwise.inner, exit_val, None)
-            });
-        }
+        let builder = self.compile_else(builder, &loop_expr.otherwise, exit_val);
         let mut builder = builder.finish(BlockTerminator::jump(merge_block));
 
         // merge
-        let result_rvalue = builder.build_load(exit_val);
-        let result = T::block_result(&mut builder, result_rvalue);
+        let result = builder.build_load(exit_val);
         (builder, result)
     }
 
-    fn compile_if<T: ValueCategory>(
+    /// Lowers an if expression.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `if_expr`: the if expression.
+    /// - `ty`: the type that it yields.
+    fn compile_if(
         &mut self,
         builder: BlockBuilder<'ctx>,
-        if_expr: &mut IfExpr,
-    ) -> (BlockBuilder<'ctx>, T::MirValue) {
-        let result_ty = T::block_slot_type(if_expr.ty.unwrap(), self.ctx.type_arena);
-        let result_slot = self
-            .fn_builder
-            .build_variable(result_ty);
+        if_expr: &IfExpr,
+        ty: Ty,
+    ) -> (BlockBuilder<'ctx>, MirRValueId) {
+        let result_slot = self.fn_builder.build_variable(ty);
 
         let (mut builder, merge_block) = builder.chain();
 
-        for branch in &mut if_expr.branches {
+        for branch in &if_expr.branches {
             // chained in reverse: the last one is built first
             let (branch_builder, else_block) = builder.chain();
             let (branch_builder, then_block) = branch_builder.chain();
 
-            let (branch_builder, condition_val) = branch_builder.with_inner(|builder| {
-                self.compile_expr::<RValue>(builder, &mut branch.inner.condition)
-            });
+            let (branch_builder, condition_val) = branch_builder
+                .with_inner(|builder| self.compile_rvalue(builder, &branch.condition));
             let branch_builder = branch_builder.finish(BlockTerminator::branch(
                 condition_val,
                 then_block,
@@ -624,64 +580,66 @@ impl<'ctx> FnCompiler<'ctx> {
 
             // then
             let (branch_builder, ()) = branch_builder.with_inner(|builder| {
-                let body = &mut branch.inner.body.inner;
-                self.compile_block_2::<T>(builder, body, result_slot, None)
+                let builder = self.compile_block_into(builder, &branch.body, result_slot, None);
+                (builder, ())
             });
 
             // the next branch is built in `else_block`
             builder = branch_builder.finish(BlockTerminator::jump(merge_block));
         }
 
-        if let Some(otherwise) = &mut if_expr.otherwise {
-            (builder, ()) = builder.with_inner(|builder| {
-                self.compile_block_2::<T>(builder, &mut otherwise.inner, result_slot, None)
-            });
-        }
+        let builder = self.compile_else(builder, &if_expr.otherwise, result_slot);
         let mut builder = builder.finish(BlockTerminator::jump(merge_block));
 
         // merge
-        let value = builder.build_load(result_slot);
-        let result = T::block_result(&mut builder, value);
+        let result = builder.build_load(result_slot);
         (builder, result)
     }
 
+    /// Lowers the `else` of an `if` or a `while`, if it has one.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `otherwise`: the `else` block.
+    /// - `exit_val`: where to store the value it yields.
+    fn compile_else<T>(
+        &mut self,
+        builder: MirBlockBuilder<'ctx, T>,
+        otherwise: &Option<SimpleSpanned<BlockExpr, Position>>,
+        exit_val: MirLValueId,
+    ) -> MirBlockBuilder<'ctx, T> {
+        let Some(otherwise) = otherwise else {
+            return builder;
+        };
+        let (builder, ()) = builder.with_inner(|builder| {
+            let builder = self.compile_block_into(builder, otherwise, exit_val, None);
+            (builder, ())
+        });
+        builder
+    }
+
+    /// Lowers a call.
+    ///
+    /// # Arguments
+    /// - `builder`: the builder.
+    /// - `call_expr`: the call.
+    /// - `ty`: the function's return type.
     fn compile_call(
         &mut self,
         mut builder: BlockBuilder<'ctx>,
-        call_expr: &mut CallExpr,
+        call_expr: &CallExpr,
+        ty: Ty,
     ) -> (BlockBuilder<'ctx>, MirRValueId) {
         let mut args = vec![];
 
-        for arg_expr in &mut call_expr.args {
-            let (arg_builder, arg) = self.compile_expr::<RValue>(builder, arg_expr);
+        for arg_expr in &call_expr.args {
+            let (arg_builder, arg) = self.compile_rvalue(builder, arg_expr);
             builder = arg_builder;
             args.push(arg);
         }
 
-        let result =
-            builder.build_call(call_expr.fn_name.inner.clone(), args, call_expr.ty.unwrap());
+        let result = builder.build_call(call_expr.fn_name.inner.clone(), args, ty);
         (builder, result)
-    }
-
-    fn compile_literal(
-        &mut self,
-        builder: &mut BlockBuilder<'ctx>,
-        literal_expr: &mut LiteralExpr,
-    ) -> MirRValueId {
-        builder.build_constant(literal_expr.value.inner.clone(), literal_expr.ty.unwrap())
-    }
-
-    fn compile_var<T: ValueCategory>(
-        &mut self,
-        builder: &mut BlockBuilder<'ctx>,
-        var_expr: &mut VarExpr,
-    ) -> T::MirValue {
-        let lvalue = *self
-            .vars
-            .get(&var_expr.id.unwrap())
-            .unwrap();
-
-        T::from_lvalue(builder, lvalue)
     }
 }
 

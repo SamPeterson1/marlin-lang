@@ -19,26 +19,31 @@
 // -----------------------------------------------------------------------------
 
 use chumsky::prelude::*;
+use chumsky::span::SimpleSpanned;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
 use rand::rngs::StdRng;
 
-use crate::ast::ResultStatement;
 use crate::ast::TokenIter;
-use crate::ast::expr::Expr;
 use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
+use crate::lexer::Position;
 use crate::lexer::Token;
-use crate::tree;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
 /// AST node for a block expression.
-pub type BlockExpr = tree::BlockExpr<Expr, Statement>;
+///
+/// A `result` can be anywhere in it here. The resolver checks that it is the last statement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockExpr {
+    /// The statements in the block, in order.
+    pub statements: Vec<SimpleSpanned<Statement, Position>>,
+}
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -51,37 +56,25 @@ pub type BlockExpr = tree::BlockExpr<Expr, Statement>;
 impl BlockExpr {
     /// Parses a block expression.
     ///
-    /// BlockExpr = "{" Statement* ( ResultStatement ";" )? "}" ;
+    /// BlockExpr = "{" Statement* "}" ;
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside the block.
-    /// - `expr`: the expression parser, for the value of the `result`.
-    pub fn parser<'src, I: TokenIter<'src>>(
-        statement: parser!(Statement),
-        expr: parser!(Expr),
-    ) -> parser!(Self) {
-        let result = ResultStatement::parser(expr)
-            .spanned()
-            .then_ignore(just(Token::Semicolon));
-
+    pub fn parser<'src, I: TokenIter<'src>>(statement: parser!(Statement)) -> parser!(Self) {
         statement
             .spanned()
             .repeated()
             .collect::<Vec<_>>()
-            .then(result.or_not())
             .delimited_by(just(Token::LeftCurly), just(Token::RightCurly))
-            .map(|(statements, result)| Self { statements, result })
+            .map(|statements| Self { statements })
             .labelled("block")
     }
 }
 
 #[cfg(test)]
 impl BlockExpr {
-    /// The most statements a random block has, not counting its `result`.
+    /// The most statements a random block has.
     const MAX_STATEMENTS: usize = 3;
-
-    /// How often a random block ends in a `result`.
-    const RESULT_PROBABILITY: f64 = 0.5;
 
     /// Generates a random block.
     ///
@@ -93,9 +86,6 @@ impl BlockExpr {
             statements: (0..rng.random_range(0..=Self::MAX_STATEMENTS))
                 .map(|_| zero_spanned(Statement::random(rng, depth)))
                 .collect(),
-            result: rng
-                .random_bool(Self::RESULT_PROBABILITY)
-                .then(|| zero_spanned(ResultStatement::random(rng, depth))),
         }
     }
 
@@ -107,10 +97,6 @@ impl BlockExpr {
         tokens.push(Token::LeftCurly);
         for statement in self.statements {
             statement.inner.into_tokens(tokens);
-        }
-        if let Some(result) = self.result {
-            result.inner.into_tokens(tokens);
-            tokens.push(Token::Semicolon);
         }
         tokens.push(Token::RightCurly);
     }

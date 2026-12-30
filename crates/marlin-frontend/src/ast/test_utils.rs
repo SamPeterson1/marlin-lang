@@ -222,11 +222,7 @@ pub fn ty(basic: BasicType, start: usize, end: usize) -> SimpleSpanned<ParsedTyp
 /// # Arguments
 /// - `start`: the column of the `{`.
 pub fn empty_block(start: usize) -> SimpleSpanned<BlockExpr, Position> {
-    at(
-        BlockExpr { statements: vec![], result: None },
-        start,
-        start + 1,
-    )
+    at(BlockExpr { statements: vec![] }, start, start + 1)
 }
 
 /// Generates a random identifier.

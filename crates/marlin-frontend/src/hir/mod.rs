@@ -14,15 +14,19 @@
 // Modules
 // -----------------------------------------------------------------------------
 
+mod hir_resolver;
+
 // -----------------------------------------------------------------------------
 // Imports
 // -----------------------------------------------------------------------------
 
+pub use hir_resolver::HirResolver;
+pub use hir_resolver::VarId;
+
 use chumsky::span::SimpleSpanned;
 
 use crate::ast::Literal;
-use crate::compiler::resolver::Ty;
-use crate::compiler::resolver::VarId;
+use crate::compiler::types::Ty;
 use crate::lexer::Position;
 use crate::tree;
 
@@ -64,12 +68,19 @@ pub type BinaryExpr = tree::BinaryExpr<RValue>;
 /// HIR node for a unary expression.
 pub type UnaryExpr = tree::UnaryExpr<RValue>;
 
-pub type BlockExpr = tree::BlockExpr<RValue, Statement>;
+/// HIR node for a block expression.
+pub struct BlockExpr {
+    /// The statements in the block, in order, without its `result`.
+    pub statements: Vec<SimpleSpanned<Statement, Position>>,
+    /// The `result` at the end of the block, if any. Nothing can come after it.
+    pub result: Option<SimpleSpanned<ResultStatement, Position>>,
+}
+
 pub type CastExpr = tree::CastExpr<RValue, Ty>;
 pub type CallExpr = tree::CallExpr<RValue>;
-pub type IfBranch = tree::IfBranch<RValue, Statement>;
-pub type IfExpr = tree::IfExpr<RValue, Statement>;
-pub type LoopExpr = tree::LoopExpr<RValue, Statement>;
+pub type IfBranch = tree::IfBranch<RValue, BlockExpr>;
+pub type IfExpr = tree::IfExpr<RValue, BlockExpr>;
+pub type LoopExpr = tree::LoopExpr<RValue, BlockExpr>;
 
 pub struct DeclarationStatement {
     pub identifier: SimpleSpanned<String, Position>,
@@ -96,6 +107,25 @@ pub enum RValueKind {
     Block(SimpleSpanned<BlockExpr, Position>),
     If(SimpleSpanned<IfExpr, Position>),
     Loop(SimpleSpanned<LoopExpr, Position>),
+}
+
+pub struct FnItem {
+    pub name: SimpleSpanned<String, Position>,
+    pub args: Vec<(
+        SimpleSpanned<String, Position>,
+        SimpleSpanned<Ty, Position>,
+        VarId,
+    )>,
+    pub ret_ty: SimpleSpanned<Ty, Position>,
+    pub body: SimpleSpanned<BlockExpr, Position>,
+}
+
+pub enum ProgramItem {
+    Fn(SimpleSpanned<FnItem, Position>),
+}
+
+pub struct Program {
+    pub items: Vec<SimpleSpanned<ProgramItem, Position>>,
 }
 
 // -----------------------------------------------------------------------------
