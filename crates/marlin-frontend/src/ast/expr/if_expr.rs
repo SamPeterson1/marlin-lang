@@ -19,8 +19,6 @@
 // -----------------------------------------------------------------------------
 
 use chumsky::prelude::*;
-use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
@@ -32,36 +30,18 @@ use crate::ast::expr::Expr;
 use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::Ty;
-use crate::lexer::Position;
 use crate::lexer::Token;
+use crate::tree;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
 /// AST node for one branch of an if expression: an `if` or an `else if`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct IfBranch {
-    /// The condition.
-    pub condition: SimpleSpanned<Box<Expr>, Position>,
-    /// The block run when the condition is true.
-    pub body: SimpleSpanned<BlockExpr, Position>,
-}
+pub type IfBranch = tree::IfBranch<Expr, BlockExpr>;
 
 /// AST node for an if expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct IfExpr {
-    /// The `if` branch, then each `else if`, tried in order.
-    pub branches: Vec<SimpleSpanned<IfBranch, Position>>,
-    /// The `else` block, if any.
-    pub otherwise: Option<SimpleSpanned<BlockExpr, Position>>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type IfExpr = tree::IfExpr<Expr, BlockExpr>;
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -113,7 +93,6 @@ impl IfExpr {
                     .chain(else_ifs)
                     .collect(),
                 otherwise,
-                ty: None,
             })
             .labelled("if")
     }
@@ -166,7 +145,6 @@ impl IfExpr {
             otherwise: rng
                 .random_bool(Self::ELSE_PROBABILITY)
                 .then(|| zero_spanned(BlockExpr::random(rng, depth))),
-            ty: None,
         }
     }
 

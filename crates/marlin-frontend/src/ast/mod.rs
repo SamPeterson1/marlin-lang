@@ -47,7 +47,6 @@ mod statement;
 // Imports
 // -----------------------------------------------------------------------------
 
-pub use crate::compiler::resolver::VarId;
 pub use declaration_statement::DeclarationStatement;
 pub use expr::AssignmentExpr;
 pub use expr::BinaryExpr;
@@ -91,7 +90,7 @@ use crate::lexer::Token;
 /// AST node for a top-level item of a program.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProgramItem {
-    Fn(FnItem),
+    Fn(SimpleSpanned<FnItem, Position>),
 }
 
 /// AST node for a whole program.
@@ -123,23 +122,13 @@ impl Program {
     /// Program = FnItem* ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         FnItem::parser()
+            .spanned()
             .map(|item| ProgramItem::Fn(item))
             .spanned()
             .repeated()
             .collect()
             .map(|items| Program { items })
     }
-}
-
-/// Compares two AST node fields that are filled in later on in the compiler, for the nodes' `PartialEq`.
-///
-/// # Arguments
-/// - `a`, `b`: the fields.
-///
-/// # Returns
-/// Whether both are `None`. Fields that are filled in are never equal.
-fn unfilled<T>(a: &Option<T>, b: &Option<T>) -> bool {
-    a.is_none() && b.is_none()
 }
 
 #[cfg(test)]
@@ -150,7 +139,7 @@ impl ProgramItem {
     /// - `rng`: the source of randomness.
     /// - `depth`: how deeply the expressions in it may nest.
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
-        Self::Fn(FnItem::random(rng, depth))
+        Self::Fn(zero_spanned(FnItem::random(rng, depth)))
     }
 
     /// Appends the tokens of the item.
@@ -159,7 +148,7 @@ impl ProgramItem {
     /// - `tokens`: the list to append to.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         match self {
-            Self::Fn(item) => item.into_tokens(tokens),
+            Self::Fn(item) => item.inner.into_tokens(tokens),
         }
     }
 }

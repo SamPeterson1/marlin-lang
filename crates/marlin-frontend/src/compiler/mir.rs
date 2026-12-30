@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use crate::ast::Literal;
-use crate::compiler::resolver::ResolvedType;
-use crate::compiler::resolver::Ty;
+use crate::compiler::types::ResolvedType;
+use crate::compiler::types::Ty;
 
 // -----------------------------------------------------------------------------
 // Types

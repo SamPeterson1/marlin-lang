@@ -24,6 +24,7 @@ use crate::ast::DeclarationStatement;
 use crate::ast::ResultStatement;
 use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
+use crate::ast::test_utils::boxed_var;
 use crate::ast::test_utils::parse;
 use crate::ast::test_utils::token;
 use crate::ast::test_utils::ty;
@@ -48,9 +49,8 @@ fn test_statement() {
         identifier: at("a".to_string(), 9, 9),
         declaration_type: ty(BasicType::I64, 5, 7),
         expr: None,
-        id: None,
     };
-    let result = ResultStatement { depth: 0, expr: var("a", 8) };
+    let result = ResultStatement { depth: 0, expr: boxed_var("a", 8) };
 
     let cases = [
         ("let i64 a;", Statement::Declaration(at(declaration, 1, 9))),

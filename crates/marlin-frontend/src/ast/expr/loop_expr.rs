@@ -19,8 +19,6 @@
 // -----------------------------------------------------------------------------
 
 use chumsky::prelude::*;
-use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
@@ -32,31 +30,15 @@ use crate::ast::expr::Expr;
 use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::Ty;
-use crate::lexer::Position;
 use crate::lexer::Token;
+use crate::tree;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
 /// AST node for a loop expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct LoopExpr {
-    /// Checked before each iteration; the loop ends once it is false.
-    pub condition: Option<SimpleSpanned<Box<Expr>, Position>>,
-    /// The loop body. It is the loop's block itself, not a block of its own, so a `result` in it exits
-    /// the loop.
-    pub body: SimpleSpanned<BlockExpr, Position>,
-    /// The `else` block of a `while`, if any: run when the loop ends because its condition is false, not
-    /// because of a `result`. Always `None` for a `loop`.
-    pub otherwise: Option<SimpleSpanned<BlockExpr, Position>>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type LoopExpr = tree::LoopExpr<Expr, BlockExpr>;
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -79,7 +61,7 @@ impl LoopExpr {
         statement: parser!(Statement),
         expr: parser!(Expr),
     ) -> parser!(Self) {
-        let block = BlockExpr::parser(statement.clone())
+        let block = BlockExpr::parser(statement)
             .spanned()
             .boxed();
 
@@ -95,13 +77,12 @@ impl LoopExpr {
                 condition: Some(condition),
                 body,
                 otherwise,
-                ty: None,
             })
             .labelled("while loop");
 
         let infinite_loop = just(Token::Loop)
             .ignore_then(block)
-            .map(|body| Self { condition: None, body, otherwise: None, ty: None })
+            .map(|body| Self { condition: None, body, otherwise: None })
             .labelled("infinite loop");
 
         choice((while_loop, infinite_loop))
@@ -128,7 +109,6 @@ impl LoopExpr {
             condition: is_while.then(|| zero_spanned(Box::new(Expr::random(rng, depth)))),
             body: zero_spanned(BlockExpr::random(rng, depth)),
             otherwise: has_else.then(|| zero_spanned(BlockExpr::random(rng, depth))),
-            ty: None,
         }
     }
 

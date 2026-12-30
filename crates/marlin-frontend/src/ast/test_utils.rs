@@ -189,7 +189,7 @@ pub fn statement<'src, I: TokenIter<'src>>() -> parser!(Statement) {
 /// - `start`: the column the name starts at.
 pub fn var(name: &str, start: usize) -> SimpleSpanned<Expr, Position> {
     let end = start + name.len() - 1;
-    let var = VarExpr { name: at(name.to_string(), start, end), id: None, ty: None };
+    let var = VarExpr { name: at(name.to_string(), start, end) };
     at(
         Expr::Primary(at(PrimaryExpr::Var(at(var, start, end)), start, end)),
         start,
@@ -222,7 +222,7 @@ pub fn ty(basic: BasicType, start: usize, end: usize) -> SimpleSpanned<ParsedTyp
 /// # Arguments
 /// - `start`: the column of the `{`.
 pub fn empty_block(start: usize) -> SimpleSpanned<BlockExpr, Position> {
-    at(BlockExpr { statements: vec![], ty: None }, start, start + 1)
+    at(BlockExpr { statements: vec![] }, start, start + 1)
 }
 
 /// Generates a random identifier.

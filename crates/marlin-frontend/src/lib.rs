@@ -16,7 +16,9 @@
 
 pub mod ast;
 pub mod compiler;
+pub mod hir;
 pub mod lexer;
+pub mod tree;
 
 // -----------------------------------------------------------------------------
 // Imports

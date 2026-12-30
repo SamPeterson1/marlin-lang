@@ -51,7 +51,11 @@ fn test_program() {
             ret_ty: ty(BasicType::I64, start + 10, start + 12),
             body: empty_block(start + 14),
         };
-        at(ProgramItem::Fn(item), start, start + 15)
+        at(
+            ProgramItem::Fn(at(item, start, start + 15)),
+            start,
+            start + 15,
+        )
     };
 
     assert_eq!(parse(Program::parser(), ""), Ok(Program { items: vec![] }));

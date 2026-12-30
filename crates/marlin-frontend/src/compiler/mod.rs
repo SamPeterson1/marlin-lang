@@ -16,15 +16,14 @@
 
 pub mod compiler;
 pub mod mir;
-pub mod resolver;
-pub mod type_checker;
+pub mod types;
 
 // -----------------------------------------------------------------------------
 // Imports
 // -----------------------------------------------------------------------------
 
 use crate::compiler::mir::MirContext;
-use crate::compiler::resolver::TypeArena;
+use crate::compiler::types::TypeArena;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -51,7 +50,7 @@ impl CompilerContext<'static> {
     /// # Examples
     /// ```ignore
     /// let ctx = CompilerContext::leak();
-    /// Resolver::resolve(&mut program, ctx);
+    /// let hir = HirResolver::resolve(program, ctx);
     /// ```
     pub fn leak() -> Self {
         Self {

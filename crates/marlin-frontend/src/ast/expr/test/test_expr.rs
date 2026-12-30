@@ -72,6 +72,8 @@ fn show(expr: &Expr) -> String {
             )
         }
         Expr::Unary(node) => format!("({:?} {})", node.operator.inner, show(&node.expr)),
+        Expr::Deref(expr) => format!("(Deref {})", show(expr)),
+        Expr::AddressOf(expr) => format!("(AddressOf {})", show(expr)),
         Expr::Index(node) => format!("(Index {} {})", show(&node.base), show(&node.index)),
         // without the type, which has no effect on the grouping
         Expr::Cast(node) => format!("(As {})", show(&node.expr)),
@@ -98,33 +100,26 @@ fn assert_grouping(cases: &[(&str, &str)]) {
 
 #[test]
 fn test_expr_nodes() {
-    let assignment = AssignmentExpr {
-        assignee: boxed_var("a", 1),
-        expr: boxed_var("b", 5),
-        ty: None,
-    };
+    let assignment = AssignmentExpr { assignee: boxed_var("a", 1), expr: boxed_var("b", 5) };
     let binary = BinaryExpr {
         left: boxed_var("a", 1),
         operator: at(BinaryOperator::Plus, 3, 3),
         right: boxed_var("b", 5),
-        ty: None,
     };
     let unary = UnaryExpr {
         operator: at(UnaryOperator::Negative, 1, 1),
         expr: boxed_var("a", 2),
-        ty: None,
     };
-    let cast = CastExpr {
-        expr: boxed_var("a", 1),
-        cast_ty: ty(BasicType::I64, 6, 8),
-        ty: None,
-    };
-    let index = IndexExpr { base: boxed_var("a", 1), index: boxed_var("b", 3), ty: None };
+    let operand = boxed_var("a", 2).inner;
+    let cast = CastExpr { expr: boxed_var("a", 1), cast_ty: ty(BasicType::I64, 6, 8) };
+    let index = IndexExpr { base: boxed_var("a", 1), index: boxed_var("b", 3) };
 
     let cases = [
         ("a = b", Expr::Assignment(at(assignment, 1, 5))),
         ("a + b", Expr::Binary(at(binary, 1, 5))),
         ("-a", Expr::Unary(at(unary, 1, 2))),
+        ("*a", Expr::Deref(at(operand.clone(), 1, 2))),
+        ("&a", Expr::AddressOf(at(operand, 1, 2))),
         ("a as i64", Expr::Cast(at(cast, 1, 8))),
         ("a[b]", Expr::Index(at(index, 1, 4))),
     ];

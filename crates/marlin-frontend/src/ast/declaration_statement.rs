@@ -20,7 +20,6 @@
 
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
@@ -33,8 +32,6 @@ use crate::ast::expr::Expr;
 use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::VarId;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -43,8 +40,7 @@ use crate::lexer::Token;
 // -----------------------------------------------------------------------------
 
 /// AST node for a declaration statement.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DeclarationStatement {
     /// The name being declared.
     pub identifier: SimpleSpanned<String, Position>,
@@ -52,9 +48,6 @@ pub struct DeclarationStatement {
     pub declaration_type: SimpleSpanned<ParsedType, Position>,
     /// The initializer after `=`, if any.
     pub expr: Option<SimpleSpanned<Box<Expr>, Position>>,
-    /// Filled in by the resolver: the new variable's `VarId`.
-    #[educe(PartialEq(method(unfilled)))]
-    pub id: Option<VarId>,
 }
 
 // -----------------------------------------------------------------------------
@@ -91,7 +84,6 @@ impl DeclarationStatement {
                 identifier,
                 declaration_type,
                 expr,
-                id: None,
             })
     }
 }
@@ -113,7 +105,6 @@ impl DeclarationStatement {
             expr: rng
                 .random_bool(Self::INITIALIZER_PROBABILITY)
                 .then(|| zero_spanned(Box::new(Expr::random(rng, depth)))),
-            id: None,
         }
     }
 

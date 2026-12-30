@@ -20,7 +20,6 @@
 
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
@@ -34,8 +33,6 @@ use crate::ast::statement::Statement;
 use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::VarId;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -44,17 +41,13 @@ use crate::lexer::Token;
 // -----------------------------------------------------------------------------
 
 /// AST node for a function definition.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FnItem {
     /// The function's name.
     pub name: SimpleSpanned<String, Position>,
-    /// The parameters in order: each one's name, its `VarId` (filled in by the resolver), and its
-    /// declared type.
-    #[educe(PartialEq(method(args_unfilled)))]
+    /// The parameters in order: each one's name and its declared type.
     pub args: Vec<(
         SimpleSpanned<String, Position>,
-        Option<VarId>,
         SimpleSpanned<ParsedType, Position>,
     )>,
     /// The declared return type, after `->`. The body's type must match it.
@@ -77,6 +70,8 @@ impl FnItem {
     /// FnItem = "fn" Identifier "(" ( param ( "," param )* )? ")" "->" ParsedType BlockExpr ;
     /// param  = Identifier ":" ParsedType ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
+        let statement = Statement::parser();
+
         just(Token::Fn)
             .ignore_then(
                 select! { Token::Identifier(name) => name }
@@ -90,43 +85,15 @@ impl FnItem {
                     .spanned()
                     .then_ignore(just(Token::Colon))
                     .then(ParsedType::parser().spanned())
-                    .map(|(name, ty)| (name, None, ty))
                     .separated_by(just(Token::Comma))
                     .collect(),
             )
             .then_ignore(just(Token::RightParen))
             .then_ignore(just(Token::Arrow))
             .then(ParsedType::parser().spanned())
-            .then(BlockExpr::parser(Statement::parser()).spanned())
+            .then(BlockExpr::parser(statement).spanned())
             .map(|(((name, args), ret_ty), body)| FnItem { name, args, ret_ty, body })
     }
-}
-
-/// Compares two argument lists, for `FnItem`'s `PartialEq`.
-///
-/// # Arguments
-/// - `a`, `b`: the argument lists.
-///
-/// # Returns
-/// Whether the names and types are equal. If either VarId's are filled, returns false.
-fn args_unfilled(
-    a: &[(
-        SimpleSpanned<String, Position>,
-        Option<VarId>,
-        SimpleSpanned<ParsedType, Position>,
-    )],
-    b: &[(
-        SimpleSpanned<String, Position>,
-        Option<VarId>,
-        SimpleSpanned<ParsedType, Position>,
-    )],
-) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|((a_name, a_id, a_ty), (b_name, b_id, b_ty))| {
-                unfilled(a_id, b_id) && a_name == b_name && a_ty == b_ty
-            })
 }
 
 #[cfg(test)]
@@ -146,7 +113,6 @@ impl FnItem {
                 .map(|_| {
                     (
                         zero_spanned(rand_identifier(rng)),
-                        None,
                         zero_spanned(ParsedType::random(rng)),
                     )
                 })
@@ -166,7 +132,7 @@ impl FnItem {
             Token::Identifier(self.name.inner),
             Token::LeftParen,
         ]);
-        for (i, (name, _, ty)) in self.args.into_iter().enumerate() {
+        for (i, (name, ty)) in self.args.into_iter().enumerate() {
             if i > 0 {
                 tokens.push(Token::Comma);
             }

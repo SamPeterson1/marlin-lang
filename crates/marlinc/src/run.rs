@@ -26,8 +26,7 @@ use chumsky::span::SimpleSpan;
 use inkwell::context::Context;
 use marlin_frontend::compiler::CompilerContext;
 use marlin_frontend::compiler::compiler::Compiler;
-use marlin_frontend::compiler::resolver::Resolver;
-use marlin_frontend::compiler::type_checker::TypeChecker;
+use marlin_frontend::hir::HirResolver;
 use marlin_frontend::lexer;
 use marlin_frontend::lexer::Position;
 
@@ -51,7 +50,7 @@ pub fn run_files(files: String, vx: bool) {
     let source = std::fs::read_to_string(files).expect("Unable to read file");
 
     let tokens = lexer::lex(&source);
-    let mut program = marlin_frontend::ast::Program::parser()
+    let program = marlin_frontend::ast::Program::parser()
         .parse(IterInput::new(
             tokens.iter().cloned(),
             SimpleSpan {
@@ -62,9 +61,8 @@ pub fn run_files(files: String, vx: bool) {
         ))
         .unwrap();
     let ctx = CompilerContext::leak();
-    Resolver::resolve(&mut program, ctx);
-    TypeChecker::check(&mut program, ctx);
-    Compiler::compile(&mut program, ctx);
+    let hir = HirResolver::resolve(program, ctx);
+    Compiler::compile(&hir, ctx);
 
     if vx {
         VxCompiler::compile(ctx.mir_context);

@@ -3,7 +3,7 @@
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
-// Tests for the type checker.
+// Tests for the types that the HIR resolver gives expressions, and its type errors.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -21,17 +21,15 @@
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use super::TypeChecker;
-use crate::ast::Expr;
 use crate::ast::ParsedType;
-use crate::ast::PrimaryExpr;
 use crate::ast::Program;
-use crate::ast::ProgramItem;
-use crate::ast::Statement;
 use crate::ast::test_utils::parse;
 use crate::compiler::CompilerContext;
-use crate::compiler::resolver::Resolver;
-use crate::compiler::resolver::Ty;
+use crate::hir::HirResolver;
+use crate::hir::LValueKind;
+use crate::hir::ProgramItem;
+use crate::hir::RValueKind;
+use crate::hir::Statement;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -77,20 +75,19 @@ fn in_function(statements: &str) -> String {
     )
 }
 
-/// Parses and resolves a program, but does not check it.
+/// Parses a program, but does not resolve it.
 ///
 /// # Arguments
 /// - `source`: the program's source.
 ///
 /// # Returns
-/// The program, and the context to check it with.
+/// The program, and the context to resolve it with.
 ///
 /// # Panics
-/// If `source` does not parse or resolve.
-fn resolve(source: &str) -> (Program, CompilerContext<'static>) {
-    let mut program = parse(Program::parser(), source).expect(source);
+/// If `source` does not parse.
+fn parse_program(source: &str) -> (Program, CompilerContext<'static>) {
+    let program = parse(Program::parser(), source).expect(source);
     let ctx = CompilerContext::leak();
-    Resolver::resolve(&mut program, ctx);
     (program, ctx)
 }
 
@@ -100,10 +97,10 @@ fn resolve(source: &str) -> (Program, CompilerContext<'static>) {
 /// - `source`: the program's source.
 ///
 /// # Panics
-/// If `source` does not parse, resolve or check.
+/// If `source` does not parse or resolve.
 fn assert_accepts(source: &str) {
-    let (mut program, ctx) = resolve(source);
-    TypeChecker::check(&mut program, ctx);
+    let (program, ctx) = parse_program(source);
+    HirResolver::resolve(program, ctx);
 }
 
 /// Asserts that a program has a type error.
@@ -113,16 +110,15 @@ fn assert_accepts(source: &str) {
 /// - `message`: text that the error must contain.
 ///
 /// # Panics
-/// If `source` does not parse or resolve, has no type error, or has a different one.
+/// If `source` does not parse, has no type error, or has a different one.
 ///
 /// # Examples
 /// ```ignore
 /// assert_rejects(&in_function("*i;"), "not a pointer");
 /// ```
 fn assert_rejects(source: &str, message: &str) {
-    let (mut program, ctx) = resolve(source);
-    let Err(error) = catch_unwind(AssertUnwindSafe(|| TypeChecker::check(&mut program, ctx)))
-    else {
+    let (program, ctx) = parse_program(source);
+    let Err(error) = catch_unwind(AssertUnwindSafe(|| HirResolver::resolve(program, ctx))) else {
         panic!("no type error: {source}");
     };
     let error = match error.downcast::<String>() {
@@ -138,28 +134,28 @@ fn assert_rejects(source: &str, message: &str) {
     );
 }
 
-/// Asserts that an expression checks, and that its type is recorded in the syntax tree.
+/// Asserts that an expression checks, and that the HIR has the right type for it.
 ///
 /// # Arguments
 /// - `expr`: the expression's source, which can use everything that `in_function` declares.
 /// - `ty`: the source of the type it must have.
 ///
 /// # Panics
-/// If `expr` does not parse, resolve or check, or has a different type.
+/// If `expr` does not parse or resolve, or has a different type.
 ///
 /// # Examples
 /// ```ignore
 /// assert_type("a[0i64]", "i64");
 /// ```
 fn assert_type(expr: &str, ty: &str) {
-    let (mut program, ctx) = resolve(&in_function(&format!("{expr};")));
-    TypeChecker::check(&mut program, ctx);
+    let (program, ctx) = parse_program(&in_function(&format!("{expr};")));
+    let hir = HirResolver::resolve(program, ctx);
 
-    let ProgramItem::Fn(function) = &program.items[0].inner;
+    let ProgramItem::Fn(function) = &hir.items[0].inner;
     let Statement::Expr(checked) = &function.body.statements[0].inner else {
         panic!("not an expression: {expr}");
     };
-    let actual = recorded_type(checked).expect(expr);
+    let actual = checked.inner.ty;
     let expected = ctx
         .type_arena
         .resolve_type(&parse(ParsedType::parser(), ty).expect(ty));
@@ -201,32 +197,6 @@ fn assert_rvalue(expr: &str) {
         &in_function(&format!("({expr}) = 1i64;")),
         "cannot be an lvalue",
     );
-}
-
-/// Gets the type that the syntax tree holds for an expression.
-///
-/// # Arguments
-/// - `expr`: the expression.
-///
-/// # Returns
-/// The type, or `None` if it was not filled in.
-fn recorded_type(expr: &Expr) -> Option<Ty> {
-    match expr {
-        Expr::Assignment(assignment) => assignment.ty,
-        Expr::Binary(binary) => binary.ty,
-        Expr::Unary(unary) => unary.ty,
-        Expr::Cast(cast) => cast.ty,
-        Expr::Index(index) => index.ty,
-        Expr::Primary(primary) => match &primary.inner {
-            PrimaryExpr::Literal(literal) => literal.ty,
-            PrimaryExpr::Call(call) => call.ty,
-            PrimaryExpr::Var(var) => var.ty,
-            PrimaryExpr::Parens(expr) => recorded_type(&expr.inner),
-            PrimaryExpr::Loop(loop_expr) => loop_expr.ty,
-            PrimaryExpr::If(if_expr) => if_expr.ty,
-            PrimaryExpr::Block(block) => block.ty,
-        },
-    }
 }
 
 #[test]
@@ -513,7 +483,6 @@ fn test_lvalues() {
         "{ result a; }[0i64]",
         "i = i",
         "{ result i; }",
-        "{ result i; result a[0i64]; }",
         "{ if b { result! i; }; result *p; }",
         // only the `result`s that exit the outer block have to be lvalues
         "{ { result 1i64; }; result i; }",
@@ -524,6 +493,44 @@ fn test_lvalues() {
         "while b { result i; } else { result a[0i64]; }",
     ] {
         assert_lvalue(expr);
+    }
+}
+
+/// `{ result i; } = 1i64` becomes `*{ result &i; } = 1i64`, and so do an `if` and a loop.
+#[test]
+fn test_lvalue_lowering() {
+    for expr in [
+        "{ result i; }",
+        "if b { result i; } else { result i; }",
+        "while b { result i; } else { result i; }",
+    ] {
+        let (program, ctx) = parse_program(&in_function(&format!("&{expr};")));
+        let hir = HirResolver::resolve(program, ctx);
+        let ProgramItem::Fn(function) = &hir.items[0].inner;
+
+        if let Statement::Expr(expr) = &function.body.statements[0].inner
+            && let RValueKind::AddressOf(lvalue) = &expr.kind
+            && let LValueKind::Deref(pointer) = &lvalue.kind
+        {
+            let blocks = match &pointer.kind {
+                RValueKind::Block(block) => vec![block],
+                RValueKind::If(if_expr) => vec![
+                    &if_expr.branches[0].body,
+                    if_expr.otherwise.as_ref().unwrap(),
+                ],
+                RValueKind::Loop(loop_expr) => {
+                    vec![&loop_expr.body, loop_expr.otherwise.as_ref().unwrap()]
+                }
+                _ => panic!("not a block, if or loop"),
+            };
+            for block in blocks {
+                let result = &block.result.as_ref().unwrap().expr;
+                assert!(matches!(result.kind, RValueKind::AddressOf(_)));
+                assert_eq!(result.ty, pointer.ty);
+            }
+        } else {
+            panic!("not the address of a dereference: {expr}");
+        }
     }
 }
 
@@ -548,8 +555,6 @@ fn test_block_rvalues() {
     for expr in [
         "{ result 1i64; }",
         // several `result`s for one block
-        "{ result i; result 1i64; }",
-        "{ result 1i64; result i; }",
         "{ if b { result! i; }; result 1i64; }",
         "{ if b { result! 1i64; }; result i; }",
         "loop { if b { result! i; }; result 1i64; }",
@@ -729,7 +734,6 @@ fn test_block() {
 #[test]
 fn test_block_errors() {
     for statements in [
-        "{ result 1i64; result 'a'; };",
         "{ { result! 1i64; }; result 'a'; };",
         "{ if b { result! 1i64; }; result 'a'; };",
     ] {
@@ -741,12 +745,29 @@ fn test_block_errors() {
     );
 }
 
+/// Nothing can come after a `result`, whatever its type and whichever block it exits.
+#[test]
+fn test_statement_after_result() {
+    for statements in [
+        "{ result 1i64; i; };",
+        "{ result {}; i; };",
+        "{ result 1i64; result 2i64; };",
+        "{ result 1i64;; };",
+        "{ if b { result! 1i64; i; }; result 2i64; };",
+        "loop { result 1i64; i; };",
+    ] {
+        assert_rejects(
+            &in_function(statements),
+            "`result` must be the last statement in its block",
+        );
+    }
+}
+
 /// A block has to end in a `result`, unless its type is void or reaching the end runs it again.
 #[test]
 fn test_undefined_result() {
     for statements in [
         "{ if b { result! 1i64; }; };",
-        "{ result 1i64; i; };",
         "if b { result 1i64; };",
         "if b { result 1i64; } else if b { result 2i64; };",
         "if b { if b { result! 1i64; }; } else { result 2i64; };",

@@ -53,7 +53,7 @@ fn test_block_expr() {
     for (source, statements) in cases {
         assert_eq!(
             parse(BlockExpr::parser(statement()), source),
-            Ok(BlockExpr { statements, ty: None }),
+            Ok(BlockExpr { statements }),
             "{source}"
         );
     }

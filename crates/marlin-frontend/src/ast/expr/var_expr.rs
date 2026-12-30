@@ -20,7 +20,6 @@
 
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::rngs::StdRng;
 
@@ -29,9 +28,6 @@ use crate::ast::TokenIter;
 use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::Ty;
-use crate::compiler::resolver::VarId;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -40,17 +36,10 @@ use crate::lexer::Token;
 // -----------------------------------------------------------------------------
 
 /// AST node for a variable expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VarExpr {
     /// The variable's name as written.
     pub name: SimpleSpanned<String, Position>,
-    /// Filled in by the resolver: the `VarId` of the declaration the name refers to.
-    #[educe(PartialEq(method(unfilled)))]
-    pub id: Option<VarId>,
-    /// Filled in by the resolver: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------
@@ -68,7 +57,7 @@ impl VarExpr {
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         select! { Token::Identifier(name) => name }
             .spanned()
-            .map(|name: SimpleSpanned<String, Position>| Self { name, id: None, ty: None })
+            .map(|name: SimpleSpanned<String, Position>| Self { name })
             .labelled("variable")
     }
 }
@@ -80,7 +69,7 @@ impl VarExpr {
     /// # Arguments
     /// - `rng`: the source of randomness.
     pub fn random(rng: &mut StdRng) -> Self {
-        Self { name: zero_spanned(rand_identifier(rng)), id: None, ty: None }
+        Self { name: zero_spanned(rand_identifier(rng)) }
     }
 
     /// Appends the tokens of the variable.

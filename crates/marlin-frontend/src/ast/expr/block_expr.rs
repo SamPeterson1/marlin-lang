@@ -20,7 +20,6 @@
 
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
@@ -30,8 +29,6 @@ use crate::ast::TokenIter;
 use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::Ty;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
@@ -40,14 +37,12 @@ use crate::lexer::Token;
 // -----------------------------------------------------------------------------
 
 /// AST node for a block expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
+///
+/// A `result` can be anywhere in it here. The resolver checks that it is the last statement.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BlockExpr {
     /// The statements in the block, in order.
     pub statements: Vec<SimpleSpanned<Statement, Position>>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------
@@ -71,7 +66,7 @@ impl BlockExpr {
             .repeated()
             .collect::<Vec<_>>()
             .delimited_by(just(Token::LeftCurly), just(Token::RightCurly))
-            .map(|statements| Self { statements, ty: None })
+            .map(|statements| Self { statements })
             .labelled("block")
     }
 }
@@ -91,7 +86,6 @@ impl BlockExpr {
             statements: (0..rng.random_range(0..=Self::MAX_STATEMENTS))
                 .map(|_| zero_spanned(Statement::random(rng, depth)))
                 .collect(),
-            ty: None,
         }
     }
 

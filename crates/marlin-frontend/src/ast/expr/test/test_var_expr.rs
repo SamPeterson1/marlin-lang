@@ -41,7 +41,7 @@ use crate::lexer::Token;
 fn test_var_expr() {
     assert_eq!(
         parse(VarExpr::parser(), "foo"),
-        Ok(VarExpr { name: at("foo".to_string(), 1, 3), id: None, ty: None })
+        Ok(VarExpr { name: at("foo".to_string(), 1, 3) })
     );
 }
 

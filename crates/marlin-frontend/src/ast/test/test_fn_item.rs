@@ -57,8 +57,8 @@ fn test_fn_item() {
         Ok(FnItem {
             name: at("f".to_string(), 4, 4),
             args: vec![
-                (at("a".to_string(), 6, 6), None, ty(BasicType::I64, 9, 11)),
-                (at("b".to_string(), 14, 14), None, ty(BasicType::U8, 17, 18)),
+                (at("a".to_string(), 6, 6), ty(BasicType::I64, 9, 11)),
+                (at("b".to_string(), 14, 14), ty(BasicType::U8, 17, 18)),
             ],
             ret_ty: ty(BasicType::Void, 24, 27),
             body: empty_block(29),

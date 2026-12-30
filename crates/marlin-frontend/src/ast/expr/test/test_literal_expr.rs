@@ -58,7 +58,7 @@ fn test_literal_expr() {
     for (source, literal) in cases {
         assert_eq!(
             parse(LiteralExpr::parser(), source),
-            Ok(LiteralExpr { value: at(literal, 1, source.len()), ty: None }),
+            Ok(LiteralExpr { value: at(literal, 1, source.len()) }),
             "{source}"
         );
     }
