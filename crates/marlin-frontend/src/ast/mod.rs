@@ -47,7 +47,6 @@ mod statement;
 // Imports
 // -----------------------------------------------------------------------------
 
-pub use crate::compiler::resolver::VarId;
 pub use declaration_statement::DeclarationStatement;
 pub use expr::AssignmentExpr;
 pub use expr::BinaryExpr;
@@ -129,17 +128,6 @@ impl Program {
             .collect()
             .map(|items| Program { items })
     }
-}
-
-/// Compares two AST node fields that are filled in later on in the compiler, for the nodes' `PartialEq`.
-///
-/// # Arguments
-/// - `a`, `b`: the fields.
-///
-/// # Returns
-/// Whether both are `None`. Fields that are filled in are never equal.
-fn unfilled<T>(a: &Option<T>, b: &Option<T>) -> bool {
-    a.is_none() && b.is_none()
 }
 
 #[cfg(test)]

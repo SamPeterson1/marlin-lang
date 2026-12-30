@@ -20,7 +20,6 @@
 
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use educe::Educe;
 use ordered_float::NotNan;
 #[cfg(test)]
 use rand::RngExt;
@@ -36,8 +35,6 @@ use strum::VariantArray;
 use crate::ast::TokenIter;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::Ty;
 use crate::lexer::FloatSuffix;
 use crate::lexer::IntSuffix;
 use crate::lexer::Position;
@@ -59,14 +56,10 @@ pub enum Literal {
 }
 
 /// AST node for a literal expression.
-#[derive(Debug, Clone, Educe)]
-#[educe(PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiteralExpr {
     /// The literal itself.
     pub value: SimpleSpanned<Literal, Position>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
 }
 
 // -----------------------------------------------------------------------------
@@ -91,7 +84,7 @@ impl LiteralExpr {
             Token::StringLiteral(value) => Literal::String(value),
         }
         .spanned()
-        .map(|value| Self { value, ty: None })
+        .map(|value| Self { value })
         .labelled("literal")
     }
 }
@@ -147,7 +140,7 @@ impl LiteralExpr {
     /// # Arguments
     /// - `rng`: the source of randomness.
     pub fn random(rng: &mut StdRng) -> Self {
-        Self { value: zero_spanned(Literal::random(rng)), ty: None }
+        Self { value: zero_spanned(Literal::random(rng)) }
     }
 
     /// Appends the tokens of the literal.

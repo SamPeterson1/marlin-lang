@@ -40,7 +40,6 @@ use chumsky::input::MapExtra;
 use chumsky::pratt::*;
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use educe::Educe;
 #[cfg(test)]
 use rand::rngs::StdRng;
 #[cfg(test)]
@@ -57,10 +56,9 @@ use crate::ast::TokenIter;
 use crate::ast::statement::Statement;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::ast::unfilled;
-use crate::compiler::resolver::Ty;
 use crate::lexer::Position;
 use crate::lexer::Token;
+use crate::tree;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -91,82 +89,28 @@ pub enum BinaryOperator {
 }
 
 /// AST node for a binary expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct BinaryExpr {
-    /// The left operand.
-    pub left: SimpleSpanned<Box<Expr>, Position>,
-    /// The operator.
-    pub operator: SimpleSpanned<BinaryOperator, Position>,
-    /// The right operand.
-    pub right: SimpleSpanned<Box<Expr>, Position>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type BinaryExpr = tree::BinaryExpr<Expr>;
 
-/// A unary operator.
+/// A unary operator that maps a value to a value. `*` and `&` are variants of `Expr` instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(VariantArray))]
 pub enum UnaryOperator {
-    Deref,
-    AddressOf,
     Not,
     Negative,
     BitwiseNot,
 }
 
 /// AST node for a unary expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct UnaryExpr {
-    /// The prefix operator.
-    pub operator: SimpleSpanned<UnaryOperator, Position>,
-    /// The operand.
-    pub expr: SimpleSpanned<Box<Expr>, Position>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type UnaryExpr = tree::UnaryExpr<Expr>;
 
 /// AST node for an index expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct IndexExpr {
-    /// The expression being indexed.
-    pub base: SimpleSpanned<Box<Expr>, Position>,
-    /// The expression in the brackets.
-    pub index: SimpleSpanned<Box<Expr>, Position>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type IndexExpr = tree::IndexExpr<Expr, Expr>;
 
 /// AST node for a cast expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct CastExpr {
-    /// The value to cast.
-    pub expr: SimpleSpanned<Box<Expr>, Position>,
-    /// The type to cast it to.
-    pub cast_ty: SimpleSpanned<ParsedType, Position>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type CastExpr = tree::CastExpr<Expr, ParsedType>;
 
 /// AST node for an assignment expression.
-#[derive(Clone, Debug, Educe)]
-#[educe(PartialEq)]
-pub struct AssignmentExpr {
-    /// The place assigned to.
-    pub assignee: SimpleSpanned<Box<Expr>, Position>,
-    /// The value assigned.
-    pub expr: SimpleSpanned<Box<Expr>, Position>,
-    /// Filled in by the type checker: the type of this expression.
-    #[educe(PartialEq(method(unfilled)))]
-    pub ty: Option<Ty>,
-}
+pub type AssignmentExpr = tree::AssignmentExpr<Expr, Expr>;
 
 /// AST node for an expression.
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +120,8 @@ pub enum Expr {
     Assignment(SimpleSpanned<AssignmentExpr, Position>),
     Binary(SimpleSpanned<BinaryExpr, Position>),
     Unary(SimpleSpanned<UnaryExpr, Position>),
+    Deref(SimpleSpanned<Box<Expr>, Position>),
+    AddressOf(SimpleSpanned<Box<Expr>, Position>),
     Index(SimpleSpanned<IndexExpr, Position>),
     Cast(SimpleSpanned<CastExpr, Position>),
     Primary(SimpleSpanned<PrimaryExpr, Position>),
@@ -248,8 +194,6 @@ impl From<UnaryOperator> for Token {
     /// - `value`: the operator.
     fn from(value: UnaryOperator) -> Self {
         match value {
-            UnaryOperator::Deref => Token::Star,
-            UnaryOperator::AddressOf => Token::Ampersand,
             UnaryOperator::Not => Token::Not,
             UnaryOperator::Negative => Token::Minus,
             UnaryOperator::BitwiseNot => Token::Tilda,
@@ -272,7 +216,7 @@ impl Expr {
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let assignment = AssignmentExpr { assignee, expr, ty: None };
+        let assignment = AssignmentExpr { assignee, expr };
         Spanned {
             inner: Box::new(Expr::Assignment(Spanned { inner: assignment, span })),
             span,
@@ -293,7 +237,7 @@ impl Expr {
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let binary = BinaryExpr { left, operator, right, ty: None };
+        let binary = BinaryExpr { left, operator, right };
         Spanned {
             inner: Box::new(Expr::Binary(Spanned { inner: binary, span })),
             span,
@@ -312,9 +256,45 @@ impl Expr {
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let unary = UnaryExpr { operator, expr, ty: None };
+        let unary = UnaryExpr { operator, expr };
         Spanned {
             inner: Box::new(Expr::Unary(Spanned { inner: unary, span })),
+            span,
+        }
+    }
+
+    /// Builds the node for a dereference, for the pratt parser in `parser`.
+    ///
+    /// # Arguments
+    /// - `_`: the `*`.
+    /// - `expr`: the operand.
+    /// - `extra`: gives the span of the whole expression.
+    fn fold_deref<'src, I: TokenIter<'src>>(
+        _: Token,
+        expr: SimpleSpanned<Box<Expr>, Position>,
+        extra: &mut FoldExtra<'src, '_, I>,
+    ) -> SimpleSpanned<Box<Expr>, Position> {
+        let span = extra.span();
+        Spanned {
+            inner: Box::new(Expr::Deref(Spanned { inner: expr.inner, span })),
+            span,
+        }
+    }
+
+    /// Builds the node for taking an address, for the pratt parser in `parser`.
+    ///
+    /// # Arguments
+    /// - `_`: the `&`.
+    /// - `expr`: the operand.
+    /// - `extra`: gives the span of the whole expression.
+    fn fold_address_of<'src, I: TokenIter<'src>>(
+        _: Token,
+        expr: SimpleSpanned<Box<Expr>, Position>,
+        extra: &mut FoldExtra<'src, '_, I>,
+    ) -> SimpleSpanned<Box<Expr>, Position> {
+        let span = extra.span();
+        Spanned {
+            inner: Box::new(Expr::AddressOf(Spanned { inner: expr.inner, span })),
             span,
         }
     }
@@ -331,7 +311,7 @@ impl Expr {
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let index = IndexExpr { base, index, ty: None };
+        let index = IndexExpr { base, index };
         Spanned {
             inner: Box::new(Expr::Index(Spanned { inner: index, span })),
             span,
@@ -350,7 +330,7 @@ impl Expr {
         extra: &mut FoldExtra<'src, '_, I>,
     ) -> SimpleSpanned<Box<Expr>, Position> {
         let span = extra.span();
-        let cast = CastExpr { expr, cast_ty, ty: None };
+        let cast = CastExpr { expr, cast_ty };
         Spanned {
             inner: Box::new(Expr::Cast(Spanned { inner: cast, span })),
             span,
@@ -486,8 +466,6 @@ impl Expr {
                     prefix(
                         12,
                         select! {
-                            Token::Star => UnaryOperator::Deref,
-                            Token::Ampersand => UnaryOperator::AddressOf,
                             Token::Not => UnaryOperator::Not,
                             Token::Minus => UnaryOperator::Negative,
                             Token::Tilda => UnaryOperator::BitwiseNot,
@@ -495,6 +473,16 @@ impl Expr {
                         .labelled("unary operator")
                         .spanned(),
                         Self::fold_unary_prefix,
+                    ),
+                    prefix(
+                        12,
+                        just(Token::Star).labelled("unary operator"),
+                        Self::fold_deref,
+                    ),
+                    prefix(
+                        12,
+                        just(Token::Ampersand).labelled("unary operator"),
+                        Self::fold_address_of,
                     ),
                     postfix(
                         13,
@@ -518,7 +506,7 @@ impl PrimaryExpr {
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside loops, `if`s and blocks.
-    /// - `expr`: the expression parser, for the expressions inside calls, conditions and parentheses.
+    /// - `expr`: the expression parser, for the expressions inside calls, conditions, `result`s and parentheses.
     pub fn parser<'src, I: TokenIter<'src>>(
         statement: parser!(Statement),
         expr: parser!(Expr),
@@ -530,7 +518,7 @@ impl PrimaryExpr {
             IfExpr::parser(statement.clone(), expr.clone())
                 .spanned()
                 .map(Self::If),
-            BlockExpr::parser(statement)
+            BlockExpr::parser(statement, expr.clone())
                 .spanned()
                 .map(Self::Block),
             LiteralExpr::parser()
@@ -592,7 +580,6 @@ impl BinaryExpr {
             left: Expr::random_operand(rng, depth, precedence),
             operator: zero_spanned(operator),
             right: Expr::random_operand(rng, depth, precedence + 1),
-            ty: None,
         }
     }
 
@@ -629,7 +616,6 @@ impl UnaryExpr {
         Self {
             operator: zero_spanned(UnaryOperator::random(rng)),
             expr: Expr::random_operand(rng, depth, 12),
-            ty: None,
         }
     }
 
@@ -655,7 +641,6 @@ impl IndexExpr {
             base: Expr::random_operand(rng, depth, 13),
             // the brackets delimit it, so it never needs parentheses
             index: Expr::random_operand(rng, depth, 0),
-            ty: None,
         }
     }
 
@@ -682,7 +667,6 @@ impl CastExpr {
         Self {
             expr: Expr::random_operand(rng, depth, 11),
             cast_ty: zero_spanned(ParsedType::random(rng)),
-            ty: None,
         }
     }
 
@@ -709,7 +693,6 @@ impl AssignmentExpr {
             // right-associative, so only the right operand can be another assignment without parentheses
             assignee: Expr::random_operand(rng, depth, 1),
             expr: Expr::random_operand(rng, depth, 0),
-            ty: None,
         }
     }
 
@@ -742,6 +725,8 @@ impl Expr {
             }
             ExprKind::Binary => Self::Binary(zero_spanned(BinaryExpr::random(rng, inner))),
             ExprKind::Unary => Self::Unary(zero_spanned(UnaryExpr::random(rng, inner))),
+            ExprKind::Deref => Self::Deref(Self::random_operand(rng, inner, 12)),
+            ExprKind::AddressOf => Self::AddressOf(Self::random_operand(rng, inner, 12)),
             ExprKind::Index => Self::Index(zero_spanned(IndexExpr::random(rng, inner))),
             ExprKind::Cast => Self::Cast(zero_spanned(CastExpr::random(rng, inner))),
             ExprKind::Primary => Self::Primary(zero_spanned(PrimaryExpr::random(rng, inner))),
@@ -789,6 +774,14 @@ impl Expr {
             Self::Assignment(assignment) => assignment.inner.into_tokens(tokens),
             Self::Binary(binary) => binary.inner.into_tokens(tokens),
             Self::Unary(unary) => unary.inner.into_tokens(tokens),
+            Self::Deref(expr) => {
+                tokens.push(Token::Star);
+                expr.inner.into_tokens(tokens);
+            }
+            Self::AddressOf(expr) => {
+                tokens.push(Token::Ampersand);
+                expr.inner.into_tokens(tokens);
+            }
             Self::Index(index) => index.inner.into_tokens(tokens),
             Self::Cast(cast) => cast.inner.into_tokens(tokens),
             Self::Primary(primary) => primary.inner.into_tokens(tokens),
@@ -803,7 +796,7 @@ impl Expr {
             Self::Assignment(_) => 0,
             Self::Binary(binary) => binary.operator.precedence(),
             Self::Cast(_) => 11,
-            Self::Unary(_) => 12,
+            Self::Unary(_) | Self::Deref(_) | Self::AddressOf(_) => 12,
             Self::Index(_) => 13,
             Self::Primary(_) => 14,
         }

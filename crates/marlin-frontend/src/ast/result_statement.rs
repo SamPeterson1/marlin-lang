@@ -19,7 +19,6 @@
 // -----------------------------------------------------------------------------
 
 use chumsky::prelude::*;
-use chumsky::span::SimpleSpanned;
 #[cfg(test)]
 use rand::rngs::StdRng;
 
@@ -27,21 +26,15 @@ use crate::ast::TokenIter;
 use crate::ast::expr::Expr;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::lexer::Position;
 use crate::lexer::Token;
+use crate::tree;
 
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
 
 /// AST node for a result statement.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResultStatement {
-    /// How many blocks beyond the nearest one to exit: 0 for `result`, 1 for `result!`, ...
-    pub depth: usize,
-    /// The value the exited block yields.
-    pub expr: SimpleSpanned<Expr, Position>,
-}
+pub type ResultStatement = tree::ResultStatement<Expr>;
 
 // -----------------------------------------------------------------------------
 // Traits
@@ -63,7 +56,7 @@ impl ResultStatement {
     pub fn parser<'src, I: TokenIter<'src>>(expr: parser!(Expr)) -> parser!(Self) {
         select! { Token::Result(depth) => depth }
             .labelled("result")
-            .then(expr.spanned())
+            .then(expr.map(Box::new).spanned())
             .map(|(depth, expr)| Self { depth, expr })
     }
 }
@@ -76,7 +69,10 @@ impl ResultStatement {
     /// - `rng`: the source of randomness.
     /// - `depth`: how deeply the expressions in it may nest.
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
-        Self { depth: 0, expr: zero_spanned(Expr::random(rng, depth)) }
+        Self {
+            depth: 0,
+            expr: zero_spanned(Box::new(Expr::random(rng, depth))),
+        }
     }
 
     /// Appends the tokens of the `result`, without its `;`.

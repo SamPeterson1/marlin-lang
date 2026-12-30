@@ -58,7 +58,7 @@ fn test_loop_expr() {
     for (source, condition, body, otherwise) in cases {
         assert_eq!(
             parse(LoopExpr::parser(statement(), expr()), source),
-            Ok(LoopExpr { condition, body, otherwise, ty: None }),
+            Ok(LoopExpr { condition, body, otherwise }),
             "{source}"
         );
     }

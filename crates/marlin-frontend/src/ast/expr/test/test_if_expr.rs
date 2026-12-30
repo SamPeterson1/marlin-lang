@@ -74,7 +74,7 @@ fn test_if_expr() {
     for (source, branches, otherwise) in cases {
         assert_eq!(
             parse(IfExpr::parser(statement(), expr()), source),
-            Ok(IfExpr { branches, otherwise, ty: None }),
+            Ok(IfExpr { branches, otherwise }),
             "{source}"
         );
     }

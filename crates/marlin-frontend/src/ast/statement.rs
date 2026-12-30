@@ -31,7 +31,6 @@ use strum::VariantArray;
 
 use crate::ast::DeclarationStatement;
 use crate::ast::Expr;
-use crate::ast::ResultStatement;
 use crate::ast::TokenIter;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
@@ -42,13 +41,12 @@ use crate::lexer::Token;
 // Types
 // -----------------------------------------------------------------------------
 
-/// AST node for a statement.
+/// AST node for a statement. A `result` is not one of them: it is a field of the `BlockExpr` it ends.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(EnumDiscriminants))]
 #[cfg_attr(test, strum_discriminants(name(StatementKind), derive(VariantArray)))]
 pub enum Statement {
     Declaration(SimpleSpanned<DeclarationStatement, Position>),
-    Result(SimpleSpanned<ResultStatement, Position>),
     Expr(SimpleSpanned<Expr, Position>),
     Empty,
 }
@@ -64,7 +62,7 @@ pub enum Statement {
 impl Statement {
     /// Parses a statement, including its `;`. Empty statements are allowed.
     ///
-    /// Statement = ( DeclarationStatement | ResultStatement | Expr )? ";" ;
+    /// Statement = ( DeclarationStatement | Expr )? ";" ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         // `node` is the recursive handle passed down to every parser that contains statements
         recursive(|node| {
@@ -75,9 +73,6 @@ impl Statement {
                 DeclarationStatement::parser(expr.clone())
                     .spanned()
                     .map(Self::Declaration),
-                ResultStatement::parser(expr.clone())
-                    .spanned()
-                    .map(Self::Result),
                 expr.spanned().map(Self::Expr),
             ))
             .then_ignore(just(Token::Semicolon))
@@ -101,9 +96,6 @@ impl Statement {
             StatementKind::Declaration => {
                 Self::Declaration(zero_spanned(DeclarationStatement::random(rng, depth)))
             }
-            StatementKind::Result => {
-                Self::Result(zero_spanned(ResultStatement::random(rng, depth)))
-            }
             StatementKind::Expr => Self::Expr(zero_spanned(Expr::random(rng, depth))),
             StatementKind::Empty => Self::Empty,
         }
@@ -116,7 +108,6 @@ impl Statement {
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         match self {
             Self::Declaration(declaration) => declaration.inner.into_tokens(tokens),
-            Self::Result(result) => result.inner.into_tokens(tokens),
             Self::Expr(expr) => expr.inner.into_tokens(tokens),
             Self::Empty => {}
         }

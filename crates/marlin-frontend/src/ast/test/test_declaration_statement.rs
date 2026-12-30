@@ -56,7 +56,6 @@ fn test_declaration_statement() {
                 identifier: at("a".to_string(), 9, 9),
                 declaration_type: ty(BasicType::I64, 5, 7),
                 expr: expr_node,
-                id: None,
             }),
             "{source}"
         );

@@ -21,10 +21,10 @@
 use super::ResultStatement;
 use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
+use crate::ast::test_utils::boxed_var;
 use crate::ast::test_utils::expr;
 use crate::ast::test_utils::label;
 use crate::ast::test_utils::parse;
-use crate::ast::test_utils::var;
 use crate::lexer::Token;
 
 // -----------------------------------------------------------------------------
@@ -43,7 +43,7 @@ use crate::lexer::Token;
 fn test_result_statement() {
     assert_eq!(
         parse(ResultStatement::parser(expr()), "result!! a"),
-        Ok(ResultStatement { depth: 2, expr: var("a", 10) })
+        Ok(ResultStatement { depth: 2, expr: boxed_var("a", 10) })
     );
 }
 
