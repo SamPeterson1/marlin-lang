@@ -48,6 +48,7 @@ use std::collections::HashMap;
 use chumsky::span::SimpleSpan;
 use chumsky::span::SimpleSpanned;
 use chumsky::span::Spanned;
+use chumsky::util::Maybe;
 
 use crate::ast;
 use crate::ast::BasicType;
@@ -60,6 +61,7 @@ use crate::ast::UnaryOperator;
 use crate::compiler::CompilerContext;
 use crate::compiler::types::ResolvedType;
 use crate::compiler::types::Ty;
+use crate::diagnostic::Diagnostic;
 use crate::hir;
 use crate::hir::LValue;
 use crate::hir::LValueKind;
@@ -74,6 +76,13 @@ use crate::lexer::Position;
 // Types
 // -----------------------------------------------------------------------------
 
+/// A type that may be unknown
+#[derive(Debug, Clone, Copy)]
+enum MaybeTy {
+    Known(Ty),
+    Unknown,
+}
+
 /// Lowers a program to HIR, and panics on a name or type error.
 ///
 /// Every declaration gets a fresh `VarId`, and every var gets the id of the declaration it refers to: the
@@ -85,6 +94,7 @@ use crate::lexer::Position;
 /// addresses instead, and the whole expression is dereferenced: `{ result x; } = y` becomes
 /// `*{ result &x; } = y`.
 pub struct HirResolver<'ctx> {
+    diagnostics: Vec<Diagnostic>,
     ctx: CompilerContext<'ctx>,
     /// Gives each declaration its id.
     id_provider: VarIdProvider,
@@ -92,7 +102,7 @@ pub struct HirResolver<'ctx> {
     fn_types: HashMap<String, FnType>,
     /// The type each block `result` can exit yields so far, innermost last, and whether it has to be an lvalue.
     /// The type is None until a `result` exits it, and is never the type of the lvalue's address.
-    block_stack: Vec<(Option<Ty>, bool)>,
+    block_stack: Vec<(Option<MaybeTy>, bool)>,
 }
 
 /// The type of a function.
@@ -104,8 +114,11 @@ pub struct FnType {
 
 /// The variables declared in one block, or the arguments of a function.
 struct Scope<'prev> {
+    /// Variables in a poisoned scope will resolve if they can be found,
+    /// but will not produce `variable not found` errors
+    poisoned: bool,
     /// Each variable's id and type, by name.
-    vars: HashMap<String, (VarId, Ty)>,
+    vars: HashMap<String, (VarId, Option<Ty>)>,
     /// The scope around this one. None for a function's arguments.
     parent: Option<&'prev Scope<'prev>>,
 }
@@ -117,6 +130,30 @@ struct Scope<'prev> {
 // -----------------------------------------------------------------------------
 // Impls
 // -----------------------------------------------------------------------------
+
+impl MaybeTy {
+    /// Converts to an `Option`, so that `?` can be used on it.
+    ///
+    /// # Returns
+    /// The type, or `None` if it is unknown.
+    fn known(self) -> Option<Ty> {
+        match self {
+            MaybeTy::Known(ty) => Some(ty),
+            MaybeTy::Unknown => None,
+        }
+    }
+}
+
+impl PartialEq for MaybeTy {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (MaybeTy::Unknown, MaybeTy::Unknown) => true,
+            (MaybeTy::Unknown, MaybeTy::Known(_)) => true,
+            (MaybeTy::Known(_), MaybeTy::Unknown) => true,
+            (MaybeTy::Known(ty), MaybeTy::Known(other_ty)) => ty == other_ty,
+        }
+    }
+}
 
 impl<'prev> Scope<'prev> {
     /// Iterates over this scope and the ones around it, innermost first.
@@ -142,14 +179,21 @@ impl<'ctx> HirResolver<'ctx> {
     /// ```ignore
     /// let hir = HirResolver::resolve(program, CompilerContext::leak());
     /// ```
-    pub fn resolve(program: ast::Program, ctx: CompilerContext<'ctx>) -> hir::Program {
+    pub fn resolve(
+        program: ast::Program,
+        ctx: CompilerContext<'ctx>,
+    ) -> Result<hir::Program, Vec<Diagnostic>> {
         let mut resolver = HirResolver::<'ctx> {
+            diagnostics: vec![],
             ctx,
             id_provider: VarIdProvider::new(),
             fn_types: HashMap::new(),
             block_stack: vec![],
         };
-        resolver.resolve_program(program)
+
+        resolver
+            .resolve_program(program)
+            .ok_or(resolver.diagnostics)
     }
 
     /// Resolves a program: first the type of every function, so that calls can come before definitions,
@@ -160,7 +204,7 @@ impl<'ctx> HirResolver<'ctx> {
     ///
     /// # Panics
     /// If a function is defined twice, or an item has an error.
-    fn resolve_program(&mut self, program: ast::Program) -> hir::Program {
+    fn resolve_program(&mut self, program: ast::Program) -> Option<hir::Program> {
         let types = self.ctx.type_arena;
         self.fn_types.insert(
             "putchar".to_string(),
@@ -196,13 +240,13 @@ impl<'ctx> HirResolver<'ctx> {
             }
         }
 
-        hir::Program {
+        Some(hir::Program {
             items: program
                 .items
                 .into_iter()
                 .map(|item| self.resolve_item(item))
-                .collect(),
-        }
+                .collect::<Option<Vec<_>>>()?,
+        })
     }
 
     /// Resolves a top-level item.
@@ -215,14 +259,14 @@ impl<'ctx> HirResolver<'ctx> {
     fn resolve_item(
         &mut self,
         item: SimpleSpanned<ast::ProgramItem, Position>,
-    ) -> SimpleSpanned<hir::ProgramItem, Position> {
-        Spanned {
+    ) -> Option<SimpleSpanned<hir::ProgramItem, Position>> {
+        Some(Spanned {
             inner: match item.inner {
-                ProgramItem::Fn(fn_item) => hir::ProgramItem::Fn(self.resolve_fn(fn_item)),
+                ProgramItem::Fn(fn_item) => hir::ProgramItem::Fn(self.resolve_fn(fn_item)?),
                 ProgramItem::Error => panic!("cannot resolve an item that didn't parse"),
             },
             span: item.span,
-        }
+        })
     }
 
     /// Resolves a function definition.
@@ -236,19 +280,19 @@ impl<'ctx> HirResolver<'ctx> {
     fn resolve_fn(
         &mut self,
         fn_item: SimpleSpanned<ast::FnItem, Position>,
-    ) -> SimpleSpanned<hir::FnItem, Position> {
+    ) -> Option<SimpleSpanned<hir::FnItem, Position>> {
         let span = fn_item.span;
         let fn_item = fn_item.inner;
 
         // all args share one scope around the body (which is a scope of its own, so it can shadow them)
-        let mut scope = Scope { vars: HashMap::new(), parent: None };
+        let mut scope = Scope { poisoned: false, vars: HashMap::new(), parent: None };
         let mut args = vec![];
         for (name, parsed_ty) in fn_item.args {
             let id = self.id_provider.next_id();
             let ty = self.resolve_type(parsed_ty);
             if scope
                 .vars
-                .insert(name.inner.clone(), (id, ty.inner))
+                .insert(name.inner.clone(), (id, Some(ty.inner)))
                 .is_some()
             {
                 panic!("argument `{}` is declared twice", name.inner);
@@ -257,19 +301,22 @@ impl<'ctx> HirResolver<'ctx> {
         }
 
         let ret_ty = self.resolve_type(fn_item.ret_ty);
-        let (body, body_ty) = self.resolve_block(fn_item.body, &scope, false, false);
+        let (body, body_ty) = match self.resolve_block(fn_item.body, &scope, false, false) {
+            Some((body, body_ty)) => (Some(body), MaybeTy::Known(body_ty)),
+            None => (None, MaybeTy::Unknown),
+        };
 
-        if body_ty != ret_ty.inner {
+        if body_ty != MaybeTy::Known(ret_ty.inner) {
             panic!(
                 "Function block type {:?} doesn't match its return type {:?}",
                 body_ty, ret_ty.inner
             );
         }
 
-        Spanned {
-            inner: hir::FnItem { name: fn_item.name, args, ret_ty, body },
+        Some(Spanned {
+            inner: hir::FnItem { name: fn_item.name, args, ret_ty, body: body? },
             span,
-        }
+        })
     }
 
     /// Resolves a type, keeping its span.
@@ -307,11 +354,11 @@ impl<'ctx> HirResolver<'ctx> {
     ) -> Option<SimpleSpanned<hir::Statement, Position>> {
         let inner = match statement.inner {
             ast::Statement::Declaration(declaration) => {
-                hir::Statement::Declaration(self.resolve_declaration(declaration, scope))
+                hir::Statement::Declaration(self.resolve_declaration(declaration, scope)?)
             }
             ast::Statement::Expr(expr) => {
                 let expr = Spanned { inner: Box::new(expr.inner), span: expr.span };
-                hir::Statement::Expr(self.resolve_rvalue(expr, scope))
+                hir::Statement::Expr(self.resolve_rvalue(expr, scope)?)
             }
             ast::Statement::Result(_) => {
                 panic!("`result` must be the last statement in its block")
@@ -335,7 +382,7 @@ impl<'ctx> HirResolver<'ctx> {
         &mut self,
         declaration: SimpleSpanned<ast::DeclarationStatement, Position>,
         scope: &mut Scope<'_>,
-    ) -> SimpleSpanned<hir::DeclarationStatement, Position> {
+    ) -> Option<SimpleSpanned<hir::DeclarationStatement, Position>> {
         let span = declaration.span;
         let declaration = declaration.inner;
 
@@ -344,34 +391,34 @@ impl<'ctx> HirResolver<'ctx> {
 
         // the initializer is resolved before the name is declared, so `let i32 x = x` reads the outer `x`
         let expr = declaration.expr.map(|expr| {
-            let expr = self.resolve_rvalue(expr, scope);
+            let expr = self.resolve_rvalue(expr, scope)?;
             if declaration_type.inner != expr.inner.ty {
                 panic!(
                     "Declaration type {:?} is not the same as initialization type {:?}",
                     declaration_type.inner, expr.inner.ty
                 );
             }
-            Spanned { inner: *expr.inner, span: expr.span }
+            Some(Spanned { inner: *expr.inner, span: expr.span })
         });
 
         let name = &declaration.identifier.inner;
         if scope
             .vars
-            .insert(name.clone(), (id, declaration_type.inner))
+            .insert(name.clone(), (id, Some(declaration_type.inner)))
             .is_some()
         {
             panic!("`{name}` is already declared in this scope");
         }
 
-        Spanned {
+        Some(Spanned {
             inner: hir::DeclarationStatement {
                 identifier: declaration.identifier,
                 declaration_type,
-                expr,
+                expr: expr?,
                 id,
             },
             span,
-        }
+        })
     }
 
     /// Resolves a `result`, and records its type for the block it exits.
@@ -390,7 +437,7 @@ impl<'ctx> HirResolver<'ctx> {
         &mut self,
         result: SimpleSpanned<ast::ResultStatement, Position>,
         scope: &Scope<'_>,
-    ) -> SimpleSpanned<hir::ResultStatement, Position> {
+    ) -> Option<SimpleSpanned<hir::ResultStatement, Position>> {
         let span = result.span;
         let ast::ResultStatement { depth, expr } = result.inner;
 
@@ -402,23 +449,32 @@ impl<'ctx> HirResolver<'ctx> {
 
         let (_, require_lvalue) = self.block_stack[index];
 
-        let (expr, ty) = if require_lvalue {
+        let typed_result = if require_lvalue {
             let lvalue = self.resolve_lvalue(expr, scope);
-            let (span, ty) = (lvalue.span, lvalue.inner.ty);
-            let address = Box::new(self.address_of(lvalue));
-            (Spanned { inner: address, span }, ty)
+            lvalue.map(|lvalue| {
+                let (span, ty) = (lvalue.span, lvalue.inner.ty);
+                let address = Box::new(self.address_of(lvalue));
+                (Spanned { inner: address, span }, ty)
+            })
         } else {
             let rvalue = self.resolve_rvalue(expr, scope);
-            let ty = rvalue.inner.ty;
-            (rvalue, ty)
+            rvalue.map(|rvalue| {
+                let ty = rvalue.inner.ty;
+                (rvalue, ty)
+            })
         };
 
-        match self.block_stack[index].0 {
+        let (expr, ty) = match typed_result {
+            Some((expr, ty)) => (Some(expr), MaybeTy::Known(ty)),
+            None => (None, MaybeTy::Unknown),
+        };
+
+        match &self.block_stack[index].0 {
             None => {
                 self.block_stack[index].0 = Some(ty);
             }
             Some(earlier) => {
-                if earlier != ty {
+                if *earlier != ty {
                     panic!(
                         "this result yields {ty:?}, but an earlier result for the same block yields {earlier:?}",
                     )
@@ -426,7 +482,7 @@ impl<'ctx> HirResolver<'ctx> {
             }
         }
 
-        Spanned { inner: hir::ResultStatement { depth, expr }, span }
+        Some(Spanned { inner: hir::ResultStatement { depth, expr: expr? }, span })
     }
 
     /// Resolves an expression whose value is used. An lvalue is loaded from.
@@ -435,41 +491,44 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `expr`: the expression.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The value, or `None` if a variable in the expression is not declared.
+    ///
     /// # Panics
     /// If the expression has an error.
     fn resolve_rvalue(
         &mut self,
         expr: SimpleSpanned<Box<Expr>, Position>,
         scope: &Scope<'_>,
-    ) -> SimpleSpanned<Box<RValue>, Position> {
+    ) -> Option<SimpleSpanned<Box<RValue>, Position>> {
         let span = expr.span;
         let rvalue = match *expr.inner {
             expr @ (Expr::Assignment(_) | Expr::Deref(_) | Expr::Index(_)) => {
-                self.resolve_load(Spanned { inner: Box::new(expr), span }, scope)
+                self.resolve_load(Spanned { inner: Box::new(expr), span }, scope)?
             }
-            Expr::Binary(binary) => self.resolve_binary(binary, scope),
-            Expr::Unary(unary) => self.resolve_unary(unary, scope),
+            Expr::Binary(binary) => self.resolve_binary(binary, scope)?,
+            Expr::Unary(unary) => self.resolve_unary(unary, scope)?,
             Expr::AddressOf(expr) => {
-                let lvalue = self.resolve_lvalue(expr, scope);
+                let lvalue = self.resolve_lvalue(expr, scope)?;
                 self.address_of(lvalue)
             }
-            Expr::Cast(cast) => self.resolve_cast(cast, scope),
+            Expr::Cast(cast) => self.resolve_cast(cast, scope)?,
             Expr::Primary(primary) => match primary.inner {
                 PrimaryExpr::Literal(literal) => self.resolve_literal(literal.inner, false),
-                PrimaryExpr::Call(call) => self.resolve_call(call, scope),
+                PrimaryExpr::Call(call) => self.resolve_call(call, scope)?,
                 var @ PrimaryExpr::Var(_) => {
                     let var = Expr::Primary(Spanned { inner: var, span: primary.span });
-                    self.resolve_load(Spanned { inner: Box::new(var), span }, scope)
+                    self.resolve_load(Spanned { inner: Box::new(var), span }, scope)?
                 }
                 PrimaryExpr::Parens(expr) => {
                     return self.resolve_rvalue(Spanned { inner: expr.inner, span }, scope);
                 }
-                PrimaryExpr::Loop(loop_expr) => self.resolve_loop(loop_expr, scope, false),
-                PrimaryExpr::If(if_expr) => self.resolve_if(if_expr, scope, false),
-                PrimaryExpr::Block(block) => self.resolve_block_expr(block, scope, false),
+                PrimaryExpr::Loop(loop_expr) => self.resolve_loop(loop_expr, scope, false)?,
+                PrimaryExpr::If(if_expr) => self.resolve_if(if_expr, scope, false)?,
+                PrimaryExpr::Block(block) => self.resolve_block_expr(block, scope, false)?,
             },
         };
-        Spanned { inner: Box::new(rvalue), span }
+        Some(Spanned { inner: Box::new(rvalue), span })
     }
 
     /// Resolves an expression that has to be an lvalue.
@@ -478,45 +537,48 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `expr`: the expression.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The lvalue, or `None` if a variable in the expression is not declared.
+    ///
     /// # Panics
     /// If the expression is not an lvalue, or has an error.
     fn resolve_lvalue(
         &mut self,
         expr: SimpleSpanned<Box<Expr>, Position>,
         scope: &Scope<'_>,
-    ) -> SimpleSpanned<Box<LValue>, Position> {
+    ) -> Option<SimpleSpanned<Box<LValue>, Position>> {
         let span = expr.span;
         let lvalue = match *expr.inner {
-            Expr::Assignment(assignment) => self.resolve_assignment(assignment, scope),
+            Expr::Assignment(assignment) => self.resolve_assignment(assignment, scope)?,
             Expr::Binary(_) => panic!("Binary expression cannot be an lvalue"),
             Expr::Unary(_) | Expr::AddressOf(_) => {
                 panic!("non-deref unary expression cannot be an lvalue")
             }
             Expr::Deref(expr) => {
-                let pointer = self.resolve_rvalue(expr, scope);
+                let pointer = self.resolve_rvalue(expr, scope)?;
                 Self::deref(*pointer.inner, pointer.span)
             }
-            Expr::Index(index) => self.resolve_index(index, scope),
+            Expr::Index(index) => self.resolve_index(index, scope)?,
             Expr::Cast(_) => panic!("Cast expression cannot be an lvalue"),
             Expr::Primary(primary) => match primary.inner {
                 PrimaryExpr::Literal(_) => panic!("Literal expression cannot be an lvalue"),
                 PrimaryExpr::Call(_) => panic!("Call expression cannot be an lvalue"),
-                PrimaryExpr::Var(var) => Self::resolve_var(var, scope),
+                PrimaryExpr::Var(var) => self.resolve_var(var, scope)?,
                 PrimaryExpr::Parens(expr) => {
                     return self.resolve_lvalue(Spanned { inner: expr.inner, span }, scope);
                 }
                 PrimaryExpr::Loop(loop_expr) => {
-                    Self::deref(self.resolve_loop(loop_expr, scope, true), span)
+                    Self::deref(self.resolve_loop(loop_expr, scope, true)?, span)
                 }
                 PrimaryExpr::If(if_expr) => {
-                    Self::deref(self.resolve_if(if_expr, scope, true), span)
+                    Self::deref(self.resolve_if(if_expr, scope, true)?, span)
                 }
                 PrimaryExpr::Block(block) => {
-                    Self::deref(self.resolve_block_expr(block, scope, true), span)
+                    Self::deref(self.resolve_block_expr(block, scope, true)?, span)
                 }
             },
         };
-        Spanned { inner: Box::new(lvalue), span }
+        Some(Spanned { inner: Box::new(lvalue), span })
     }
 
     /// Resolves an lvalue, and loads its value.
@@ -525,15 +587,18 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `expr`: the lvalue.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The load, or `None` if a variable in the expression is not declared.
+    ///
     /// # Panics
     /// If the expression is not an lvalue, or has an error.
     fn resolve_load(
         &mut self,
         expr: SimpleSpanned<Box<Expr>, Position>,
         scope: &Scope<'_>,
-    ) -> RValue {
-        let lvalue = self.resolve_lvalue(expr, scope);
-        RValue { ty: lvalue.inner.ty, kind: RValueKind::Load(lvalue) }
+    ) -> Option<RValue> {
+        let lvalue = self.resolve_lvalue(expr, scope)?;
+        Some(RValue { ty: lvalue.inner.ty, kind: RValueKind::Load(lvalue) })
     }
 
     /// Takes the address of an lvalue.
@@ -571,19 +636,33 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `var`: the variable.
     /// - `scope`: the scope it is in.
     ///
-    /// # Panics
-    /// If the variable is not declared.
-    fn resolve_var(var: SimpleSpanned<ast::VarExpr, Position>, scope: &Scope<'_>) -> LValue {
+    /// # Returns
+    /// The variable, or `None` if it is not declared.
+    fn resolve_var(
+        &mut self,
+        var: SimpleSpanned<ast::VarExpr, Position>,
+        scope: &Scope<'_>,
+    ) -> Option<LValue> {
         let name = var.inner.name;
 
-        let (id, ty) = scope
+        let resolved = scope
             .iter()
-            .find_map(|scope| scope.vars.get(&name.inner).copied())
-            .unwrap_or_else(|| panic!("`{}` is not declared", name.inner));
+            .find_map(|scope| scope.vars.get(&name.inner).copied());
 
-        LValue {
-            kind: LValueKind::Var(Spanned { inner: hir::VarExpr { name, id }, span: var.span }),
-            ty,
+        match resolved {
+            Some((id, ty)) => Some(LValue {
+                kind: LValueKind::Var(Spanned { inner: hir::VarExpr { name, id }, span: var.span }),
+                ty: ty?,
+            }),
+            None => {
+                if !scope.poisoned {
+                    self.diagnostics.push(Diagnostic {
+                        message: format!("cannot find variable {}", name.inner).to_string(),
+                        span: name.span,
+                    });
+                }
+                None
+            }
         }
     }
 
@@ -593,15 +672,20 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `index`: the index expression.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The element, or `None` if a variable in the base or the index is not declared.
+    ///
     /// # Panics
     /// If the base is not an array or slice lvalue, the index is not an integer, or either has an error.
     fn resolve_index(
         &mut self,
         index: SimpleSpanned<ast::IndexExpr, Position>,
         scope: &Scope<'_>,
-    ) -> LValue {
+    ) -> Option<LValue> {
         let span = index.span;
         let base = self.resolve_lvalue(index.inner.base, scope);
+        let index = self.resolve_rvalue(index.inner.index, scope);
+        let (base, index) = (base?, index?);
 
         let element_ty = self
             .ctx
@@ -609,16 +693,14 @@ impl<'ctx> HirResolver<'ctx> {
             .element(base.inner.ty)
             .unwrap_or_else(|| panic!("Can only array or slice types"));
 
-        let index = self.resolve_rvalue(index.inner.index, scope);
-
         if !index.inner.ty.is_integer() {
             panic!("Can only index with integer type");
         }
 
-        LValue {
+        Some(LValue {
             kind: LValueKind::Index(Spanned { inner: hir::IndexExpr { base, index }, span }),
             ty: element_ty,
-        }
+        })
     }
 
     /// Resolves an assignment. It is an lvalue: the place assigned to.
@@ -627,16 +709,20 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `assignment`: the assignment.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The assignment, or `None` if a variable in either side is not declared.
+    ///
     /// # Panics
     /// If the assignee is not an lvalue, the two sides have different types, or either has an error.
     fn resolve_assignment(
         &mut self,
         assignment: SimpleSpanned<ast::AssignmentExpr, Position>,
         scope: &Scope<'_>,
-    ) -> LValue {
+    ) -> Option<LValue> {
         let span = assignment.span;
         let assignee = self.resolve_lvalue(assignment.inner.assignee, scope);
         let expr = self.resolve_rvalue(assignment.inner.expr, scope);
+        let (assignee, expr) = (assignee?, expr?);
 
         let ty = expr.inner.ty;
         if ty != assignee.inner.ty {
@@ -646,13 +732,13 @@ impl<'ctx> HirResolver<'ctx> {
             );
         }
 
-        LValue {
+        Some(LValue {
             kind: LValueKind::Assign(Spanned {
                 inner: hir::AssignmentExpr { assignee, expr },
                 span,
             }),
             ty,
-        }
+        })
     }
 
     /// Resolves a cast.
@@ -661,22 +747,25 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `cast`: the cast.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The cast, or `None` if a variable in the value is not declared.
+    ///
     /// # Panics
     /// If the value can't be cast to the type, or has an error.
     fn resolve_cast(
         &mut self,
         cast: SimpleSpanned<ast::CastExpr, Position>,
         scope: &Scope<'_>,
-    ) -> RValue {
+    ) -> Option<RValue> {
         let span = cast.span;
         let cast_ty = self.resolve_type(cast.inner.cast_ty);
-        let expr = self.resolve_rvalue(cast.inner.expr, scope);
+        let expr = self.resolve_rvalue(cast.inner.expr, scope)?;
         Self::check_cast(expr.inner.ty, cast_ty.inner);
 
-        RValue {
+        Some(RValue {
             ty: cast_ty.inner,
             kind: RValueKind::Cast(Spanned { inner: hir::CastExpr { expr, cast_ty }, span }),
-        }
+        })
     }
 
     /// Checks that a type can be cast to another: a number to a number, an integer to a pointer or back, or
@@ -726,6 +815,9 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `call`: the call.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The call, or `None` if a variable in an argument is not declared.
+    ///
     /// # Panics
     /// If the function doesn't exist, the number or types of the arguments are wrong, or an argument has an
     /// error.
@@ -733,7 +825,7 @@ impl<'ctx> HirResolver<'ctx> {
         &mut self,
         call: SimpleSpanned<ast::CallExpr, Position>,
         scope: &Scope<'_>,
-    ) -> RValue {
+    ) -> Option<RValue> {
         let span = call.span;
         let ast::CallExpr { fn_name, args } = call.inner;
 
@@ -753,22 +845,25 @@ impl<'ctx> HirResolver<'ctx> {
             )
         }
 
-        let args = args
+        let args: Vec<_> = args
             .into_iter()
             .zip(fn_type.arg_types)
             .map(|(arg, arg_ty)| {
-                let arg = self.resolve_rvalue(arg, scope);
+                let arg = self.resolve_rvalue(arg, scope)?;
                 if arg.inner.ty != arg_ty {
                     panic!("Call arg mismatch!");
                 }
-                arg
+                Some(arg)
             })
             .collect();
+        let args = args
+            .into_iter()
+            .collect::<Option<Vec<_>>>()?;
 
-        RValue {
+        Some(RValue {
             kind: RValueKind::Call(Spanned { inner: hir::CallExpr { fn_name, args }, span }),
             ty: fn_type.ret_ty,
-        }
+        })
     }
 
     /// Resolves a binary expression.
@@ -777,6 +872,9 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `binary`: the binary expression.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The expression, or `None` if a variable in either operand is not declared.
+    ///
     /// # Panics
     /// If the operator does not take the operands' types, they have different types, or either has an
     /// error.
@@ -784,21 +882,22 @@ impl<'ctx> HirResolver<'ctx> {
         &mut self,
         binary: SimpleSpanned<ast::BinaryExpr, Position>,
         scope: &Scope<'_>,
-    ) -> RValue {
+    ) -> Option<RValue> {
         let span = binary.span;
         let ast::BinaryExpr { left, operator, right } = binary.inner;
 
         let left = self.resolve_rvalue(left, scope);
         let right = self.resolve_rvalue(right, scope);
+        let (left, right) = (left?, right?);
         let ty = self.check_binary(operator.inner, left.inner.ty, right.inner.ty);
 
-        RValue {
+        Some(RValue {
             kind: RValueKind::Binary(Spanned {
                 inner: hir::BinaryExpr { left, operator, right },
                 span,
             }),
             ty,
-        }
+        })
     }
 
     /// Checks the operand types of a binary operator.
@@ -852,13 +951,16 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `unary`: the unary expression.
     /// - `scope`: the scope it is in.
     ///
+    /// # Returns
+    /// The expression, or `None` if a variable in the operand is not declared.
+    ///
     /// # Panics
     /// If the operator does not take the operand's type, or the operand has an error.
     fn resolve_unary(
         &mut self,
         unary: SimpleSpanned<ast::UnaryExpr, Position>,
         scope: &Scope<'_>,
-    ) -> RValue {
+    ) -> Option<RValue> {
         let span = unary.span;
         let ast::UnaryExpr { operator, expr } = unary.inner;
 
@@ -870,7 +972,9 @@ impl<'ctx> HirResolver<'ctx> {
                 let literal = self.resolve_literal(literal.inner, true);
                 Spanned { inner: Box::new(literal), span: expr_span }
             }
-            expr => self.resolve_rvalue(Spanned { inner: Box::new(expr), span: expr_span }, scope),
+            expr => {
+                self.resolve_rvalue(Spanned { inner: Box::new(expr), span: expr_span }, scope)?
+            }
         };
         let operand = expr.inner.ty;
 
@@ -892,10 +996,10 @@ impl<'ctx> HirResolver<'ctx> {
             panic!("{:?} does not take {operand:?}", operator.inner);
         }
 
-        RValue {
+        Some(RValue {
             kind: RValueKind::Unary(Spanned { inner: hir::UnaryExpr { operator, expr }, span }),
             ty: operand,
-        }
+        })
     }
 
     /// Resolves a literal.
@@ -944,7 +1048,8 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `require_lvalue`: whether it has to be an lvalue.
     ///
     /// # Returns
-    /// The loop. It yields the address of its value if `require_lvalue` is set.
+    /// The loop, or `None` if a variable in its condition is not declared. It yields the address of its value
+    /// if `require_lvalue` is set.
     ///
     /// # Panics
     /// If the condition is not a bool, the body and the `else` have different types, a `while` that yields
@@ -954,29 +1059,40 @@ impl<'ctx> HirResolver<'ctx> {
         loop_expr: SimpleSpanned<ast::LoopExpr, Position>,
         scope: &Scope<'_>,
         require_lvalue: bool,
-    ) -> RValue {
+    ) -> Option<RValue> {
         let span = loop_expr.span;
         let ast::LoopExpr { condition, body, otherwise } = loop_expr.inner;
         let types = self.ctx.type_arena;
 
         let condition = condition.map(|condition| {
-            let condition = self.resolve_rvalue(condition, scope);
+            let condition = self.resolve_rvalue(condition, scope)?;
             let ty = condition.inner.ty;
             if ty != types.basic(BasicType::Boolean) {
                 panic!("Loop condition must be of type bool, got {:?}", ty);
             }
-            condition
+            Some(condition)
         });
 
         // reaching the end of the body runs it again, so it doesn't have to end in a `result`
-        let (body, ty) = self.resolve_block(body, scope, require_lvalue, true);
+        let (body, ty) = match self.resolve_block(body, scope, require_lvalue, true) {
+            Some((body, ty)) => (Some(body), MaybeTy::Known(ty)),
+            None => (None, MaybeTy::Unknown),
+        };
 
-        if ty != types.basic(BasicType::Void) && condition.is_some() && otherwise.is_none() {
+        if ty != MaybeTy::Known(types.basic(BasicType::Void))
+            && condition.is_some()
+            && otherwise.is_none()
+        {
             panic!("non-void while without else has undefined result");
         }
 
         let otherwise = otherwise.map(|otherwise| {
-            let (otherwise, else_ty) = self.resolve_block(otherwise, scope, require_lvalue, false);
+            let (otherwise, else_ty) =
+                match self.resolve_block(otherwise, scope, require_lvalue, false) {
+                    Some((otherwise, else_ty)) => (Some(otherwise), MaybeTy::Known(else_ty)),
+                    None => (None, MaybeTy::Unknown),
+                };
+
             if ty != else_ty {
                 panic!(
                     "While loop block has type {:?} while else block has type {:?}",
@@ -986,13 +1102,19 @@ impl<'ctx> HirResolver<'ctx> {
             otherwise
         });
 
-        RValue {
+        // only now, so that the blocks are resolved even if the condition isn't
+        let condition = match condition {
+            Some(condition) => Some(condition?),
+            None => None,
+        };
+
+        Some(RValue {
             kind: RValueKind::Loop(Spanned {
-                inner: hir::LoopExpr { condition, body, otherwise },
+                inner: hir::LoopExpr { condition, body: body?, otherwise: otherwise? },
                 span,
             }),
-            ty: self.yielded_type(ty, require_lvalue),
-        }
+            ty: self.yielded_type(ty.known()?, require_lvalue),
+        })
     }
 
     /// Resolves an if expression.
@@ -1003,7 +1125,8 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `require_lvalue`: whether it has to be an lvalue.
     ///
     /// # Returns
-    /// The if expression. It yields the address of its value if `require_lvalue` is set.
+    /// The if expression, or `None` if a variable in a condition is not declared. It yields the address of its
+    /// value if `require_lvalue` is set.
     ///
     /// # Panics
     /// If a condition is not a bool, the blocks have different types, an `if` that yields a value has no
@@ -1013,12 +1136,12 @@ impl<'ctx> HirResolver<'ctx> {
         if_expr: SimpleSpanned<ast::IfExpr, Position>,
         scope: &Scope<'_>,
         require_lvalue: bool,
-    ) -> RValue {
+    ) -> Option<RValue> {
         let span = if_expr.span;
         let types = self.ctx.type_arena;
 
-        let mut ty: Option<Ty> = None;
-        let mut check_block_ty = |block_ty: Ty| {
+        let mut ty: Option<MaybeTy> = None;
+        let mut check_block_ty = |block_ty: MaybeTy| {
             let ty = *ty.get_or_insert(block_ty);
             if ty != block_ty {
                 panic!("Mismatched type {:?} and {:?}", ty, block_ty);
@@ -1026,18 +1149,33 @@ impl<'ctx> HirResolver<'ctx> {
         };
 
         let mut branches = vec![];
+
         for branch in if_expr.inner.branches {
             let condition = self.resolve_rvalue(branch.inner.condition, scope);
-            let condition_ty = condition.inner.ty;
-            if condition_ty != types.basic(BasicType::Boolean) {
-                panic!("If condition must be of type bool, got {:?}", condition_ty);
+            if let Some(condition) = &condition
+                && condition.inner.ty != types.basic(BasicType::Boolean)
+            {
+                panic!(
+                    "If condition must be of type bool, got {:?}",
+                    condition.inner.ty
+                );
             }
 
             let (body, body_ty) =
-                self.resolve_block(branch.inner.body, scope, require_lvalue, false);
+                match self.resolve_block(branch.inner.body, scope, require_lvalue, false) {
+                    Some((body, body_ty)) => (Some(body), MaybeTy::Known(body_ty)),
+                    None => (None, MaybeTy::Unknown),
+                };
             check_block_ty(body_ty);
 
-            branches.push(Spanned { inner: hir::IfBranch { condition, body }, span: branch.span });
+            if let (Some(condition), Some(body)) = (condition, body) {
+                branches.push(Some(Spanned {
+                    inner: hir::IfBranch { condition, body },
+                    span: branch.span,
+                }));
+            } else {
+                branches.push(None);
+            }
         }
 
         let otherwise = if_expr
@@ -1045,20 +1183,30 @@ impl<'ctx> HirResolver<'ctx> {
             .otherwise
             .map(|otherwise| {
                 let (otherwise, else_ty) =
-                    self.resolve_block(otherwise, scope, require_lvalue, false);
+                    match self.resolve_block(otherwise, scope, require_lvalue, false) {
+                        Some((otherwise, else_ty)) => (Some(otherwise), MaybeTy::Known(else_ty)),
+                        None => (None, MaybeTy::Unknown),
+                    };
                 check_block_ty(else_ty);
                 otherwise
             });
 
         let ty = ty.unwrap();
-        if ty != types.basic(BasicType::Void) && otherwise.is_none() {
+        if ty != MaybeTy::Known(types.basic(BasicType::Void)) && otherwise.is_none() {
             panic!("non-void if without else has undefined result");
         }
 
-        RValue {
-            kind: RValueKind::If(Spanned { inner: hir::IfExpr { branches, otherwise }, span }),
-            ty: self.yielded_type(ty, require_lvalue),
-        }
+        let branches = branches
+            .into_iter()
+            .collect::<Option<Vec<_>>>()?;
+
+        Some(RValue {
+            kind: RValueKind::If(Spanned {
+                inner: hir::IfExpr { branches, otherwise: otherwise? },
+                span,
+            }),
+            ty: self.yielded_type(ty.known()?, require_lvalue),
+        })
     }
 
     /// Resolves a block that is an expression of its own.
@@ -1078,12 +1226,12 @@ impl<'ctx> HirResolver<'ctx> {
         block: SimpleSpanned<ast::BlockExpr, Position>,
         scope: &Scope<'_>,
         require_lvalue: bool,
-    ) -> RValue {
-        let (block, ty) = self.resolve_block(block, scope, require_lvalue, false);
-        RValue {
+    ) -> Option<RValue> {
+        let (block, ty) = self.resolve_block(block, scope, require_lvalue, false)?;
+        Some(RValue {
             kind: RValueKind::Block(block),
             ty: self.yielded_type(ty, require_lvalue),
-        }
+        })
     }
 
     /// Resolves a block, which is a scope of its own.
@@ -1106,11 +1254,15 @@ impl<'ctx> HirResolver<'ctx> {
         scope: &Scope<'_>,
         require_lvalue: bool,
         allow_undefined_result: bool,
-    ) -> (SimpleSpanned<hir::BlockExpr, Position>, Ty) {
+    ) -> Option<(SimpleSpanned<hir::BlockExpr, Position>, Ty)> {
         self.block_stack
             .push((None, require_lvalue));
 
-        let mut block_scope = Scope { vars: HashMap::new(), parent: Some(scope) };
+        let mut block_scope = Scope {
+            poisoned: scope.poisoned,
+            vars: HashMap::new(),
+            parent: Some(scope),
+        };
         let mut statements = block.inner.statements;
         let result = match statements.pop() {
             Some(Spanned { inner: ast::Statement::Result(result), .. }) => Some(result),
@@ -1136,17 +1288,17 @@ impl<'ctx> HirResolver<'ctx> {
         if require_lvalue && result_ty.is_none() {
             panic!("Expression without a value cannot be an lvalue");
         }
-        let ty = result_ty.unwrap_or(void_ty);
+        let ty = result_ty.unwrap_or(MaybeTy::Known(void_ty));
 
-        if !allow_undefined_result && result.is_none() && ty != void_ty {
+        if !allow_undefined_result && result.is_none() && ty != MaybeTy::Known(void_ty) {
             panic!("Block has undefined result");
         }
 
         let block = Spanned {
-            inner: hir::BlockExpr { statements, result },
+            inner: hir::BlockExpr { statements, result: result? },
             span: block.span,
         };
-        (block, ty)
+        Some((block, ty.known()?))
     }
 
     /// Gets the type that a block, `if` or loop yields in the HIR.
