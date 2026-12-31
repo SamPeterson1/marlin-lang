@@ -25,6 +25,7 @@ use inkwell::context::Context;
 use marlin_frontend::ast::Program;
 use marlin_frontend::compiler::CompilerContext;
 use marlin_frontend::compiler::compiler::Compiler;
+use marlin_frontend::diagnostic::Diagnostic;
 use marlin_frontend::hir::HirResolver;
 
 use crate::mir_compiler::MirCompiler;
@@ -46,16 +47,13 @@ pub fn run_files(files: String, vx: bool) {
     //read file to string
     let source = std::fs::read_to_string(&files).expect("Unable to read file");
 
-    let (program, mut diagnostics) = Program::parse(&source);
+    let (program, diagnostics) = Program::parse(&source);
     if !diagnostics.is_empty() {
-        diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
-        for diagnostic in diagnostics {
-            eprintln!("{files}:{diagnostic}");
-        }
-        process::exit(1);
+        exit_with(&files, diagnostics);
     }
     let ctx = CompilerContext::leak();
-    let hir = HirResolver::resolve(program, ctx);
+    let hir = HirResolver::resolve(program, ctx)
+        .unwrap_or_else(|diagnostics| exit_with(&files, diagnostics));
     Compiler::compile(&hir, ctx);
 
     if vx {
@@ -80,6 +78,19 @@ pub fn run_files(files: String, vx: bool) {
         .args(&["build/output.s", "-o", "build/output", "-lm"])
         .status()
         .expect("Failed to compile output file");
+}
+
+/// Prints errors in the order that they are in the source, and exits with status 1.
+///
+/// # Arguments
+/// - `file`: the path of the source file.
+/// - `diagnostics`: the errors.
+fn exit_with(file: &str, mut diagnostics: Vec<Diagnostic>) -> ! {
+    diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
+    for diagnostic in diagnostics {
+        eprintln!("{file}:{diagnostic}");
+    }
+    process::exit(1);
 }
 
 // -----------------------------------------------------------------------------

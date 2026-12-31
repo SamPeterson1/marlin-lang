@@ -150,21 +150,33 @@ fn test_session() {
     );
     assert_eq!(highlighting(&client)["data"], json!([0, 0, 2, 0, 0]));
 
-    change(&client, "\nfn f() -> i32 {}");
+    change(&client, "\nfn f() -> void {}");
     assert_eq!(diagnostics(&client), json!([]));
     assert_eq!(
         highlighting(&client)["data"],
-        json!([1, 0, 2, 0, 0, 0, 3, 1, 4, 0, 0, 4, 2, 7, 0, 0, 3, 3, 1, 0])
+        json!([1, 0, 2, 0, 0, 0, 3, 1, 4, 0, 0, 4, 2, 7, 0, 0, 3, 4, 1, 0])
     );
 
+    // type errors are shown along with syntax errors
+    change(&client, "fn f() -> void { v; let = 1i64; }");
+    let errors = diagnostics(&client);
+    let mut starts: Vec<_> = errors
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["range"]["start"]["character"].as_u64())
+        .collect();
+    starts.sort();
+    assert_eq!(starts, [Some(17), Some(24)]);
+
     // an invalid token is an error, and the rest is still highlighted
-    change(&client, "\nfn f() -> i32 {} ?");
+    change(&client, "\nfn f() -> void {} ?");
     assert_eq!(
         diagnostics(&client),
         json!([{
             "range": {
-                "start": { "line": 1, "character": 17 },
-                "end": { "line": 1, "character": 18 },
+                "start": { "line": 1, "character": 18 },
+                "end": { "line": 1, "character": 19 },
             },
             "severity": 1,
             "source": "marlin",
@@ -173,7 +185,7 @@ fn test_session() {
     );
     assert_eq!(
         highlighting(&client)["data"],
-        json!([1, 0, 2, 0, 0, 0, 3, 1, 4, 0, 0, 4, 2, 7, 0, 0, 3, 3, 1, 0])
+        json!([1, 0, 2, 0, 0, 0, 3, 1, 4, 0, 0, 4, 2, 7, 0, 0, 3, 4, 1, 0])
     );
 
     let response = request(&client, "textDocument/hover", json!({}));
