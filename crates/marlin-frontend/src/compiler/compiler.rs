@@ -98,7 +98,7 @@ impl Compiler<'_> {
     ///
     /// # Examples
     /// ```ignore
-    /// let hir = HirResolver::resolve(program, ctx);
+    /// let hir = HirResolver::resolve(program, ctx)?;
     /// Compiler::compile(&hir, ctx);
     /// let main = &ctx.mir_context.fns()["main"];
     /// ```

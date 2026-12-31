@@ -18,9 +18,6 @@
 // Imports
 // -----------------------------------------------------------------------------
 
-use std::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use crate::ast::ParsedType;
 use crate::ast::Program;
 use crate::ast::test_utils::parse;
@@ -100,17 +97,17 @@ fn parse_program(source: &str) -> (Program, CompilerContext<'static>) {
 /// If `source` does not parse or resolve.
 fn assert_accepts(source: &str) {
     let (program, ctx) = parse_program(source);
-    HirResolver::resolve(program, ctx);
+    HirResolver::resolve(program, ctx).expect(source);
 }
 
 /// Asserts that a program has a type error.
 ///
 /// # Arguments
 /// - `source`: the program's source.
-/// - `message`: text that the error must contain.
+/// - `message`: text that one of its errors must contain.
 ///
 /// # Panics
-/// If `source` does not parse, has no type error, or has a different one.
+/// If `source` does not parse, has no type error, or only has different ones.
 ///
 /// # Examples
 /// ```ignore
@@ -118,19 +115,42 @@ fn assert_accepts(source: &str) {
 /// ```
 fn assert_rejects(source: &str, message: &str) {
     let (program, ctx) = parse_program(source);
-    let Err(error) = catch_unwind(AssertUnwindSafe(|| HirResolver::resolve(program, ctx))) else {
+    let Err(diagnostics) = HirResolver::resolve(program, ctx) else {
         panic!("no type error: {source}");
     };
-    let error = match error.downcast::<String>() {
-        Ok(error) => *error,
-        Err(error) => error
-            .downcast::<&str>()
-            .unwrap()
-            .to_string(),
-    };
     assert!(
-        error.contains(message),
-        "wrong type error `{error}`: {source}"
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains(message)),
+        "wrong type errors {diagnostics:?}: {source}"
+    );
+}
+
+/// Asserts that a program has exactly the given name and type errors. It may have parse errors too.
+///
+/// # Arguments
+/// - `source`: the program's source.
+/// - `messages`: text that each error must contain, in the order that they are found.
+///
+/// # Panics
+/// If `source` has more, fewer or different errors.
+///
+/// # Examples
+/// ```ignore
+/// assert_errors("fn f() -> void { x; y; }", &["variable x", "variable y"]);
+/// ```
+fn assert_errors(source: &str, messages: &[&str]) {
+    let (program, _) = Program::parse(source);
+    let diagnostics = HirResolver::resolve(program, CompilerContext::leak())
+        .err()
+        .unwrap_or_default();
+    assert!(
+        diagnostics.len() == messages.len()
+            && diagnostics
+                .iter()
+                .zip(messages)
+                .all(|(diagnostic, message)| diagnostic.message.contains(message)),
+        "expected {messages:?}, got {diagnostics:?}: {source}"
     );
 }
 
@@ -149,7 +169,7 @@ fn assert_rejects(source: &str, message: &str) {
 /// ```
 fn assert_type(expr: &str, ty: &str) {
     let (program, ctx) = parse_program(&in_function(&format!("{expr};")));
-    let hir = HirResolver::resolve(program, ctx);
+    let hir = HirResolver::resolve(program, ctx).expect(expr);
 
     let ProgramItem::Fn(function) = &hir.items[0].inner;
     let Statement::Expr(checked) = &function.body.statements[0].inner else {
@@ -505,7 +525,7 @@ fn test_lvalue_lowering() {
         "while b { result i; } else { result i; }",
     ] {
         let (program, ctx) = parse_program(&in_function(&format!("&{expr};")));
-        let hir = HirResolver::resolve(program, ctx);
+        let hir = HirResolver::resolve(program, ctx).expect(expr);
         let ProgramItem::Fn(function) = &hir.items[0].inner;
 
         if let Statement::Expr(expr) = &function.body.statements[0].inner
@@ -612,12 +632,12 @@ fn test_index() {
     ));
 
     for (statements, message) in [
-        ("i[0i64];", "array or slice types"),
-        ("p[0i64];", "array or slice types"),
-        ("s[0i64];", "array or slice types"),
-        ("a[b];", "Can only index with integer type"),
-        ("a[a];", "Can only index with integer type"),
-        ("(*s)[d];", "Can only index with integer type"),
+        ("i[0i64];", "cannot index i64"),
+        ("p[0i64];", "cannot index *i64"),
+        ("s[0i64];", "cannot index *[]i64"),
+        ("a[b];", "an index must be an integer, got bool"),
+        ("a[a];", "an index must be an integer, got [3]i64"),
+        ("(*s)[d];", "an index must be an integer, got f64"),
     ] {
         assert_rejects(&in_function(statements), message);
     }
@@ -652,21 +672,21 @@ fn test_cast() {
 #[test]
 fn test_cast_errors() {
     for (statements, message) in [
-        ("b as i64;", "Can only cast from"),
-        ("i as bool;", "Can only cast from"),
-        ("a as i64;", "Can only cast from"),
-        ("d as *i64;", "Can only cast from"),
-        ("p as f64;", "Can only cast from"),
+        ("b as i64;", "cannot cast bool to i64"),
+        ("i as bool;", "cannot cast i64 to bool"),
+        ("a as i64;", "cannot cast [3]i64 to i64"),
+        ("d as *i64;", "cannot cast f64 to *i64"),
+        ("p as f64;", "cannot cast *i64 to f64"),
         ("(i as u8) = 'a';", "cannot be an lvalue"),
-        ("p as *[]i64;", "Can only cast from"),
-        ("s as *[]i64;", "Can only cast from"),
+        ("p as *[]i64;", "cannot cast *i64 to *[]i64"),
+        ("s as *[]i64;", "cannot cast *[]i64 to *[]i64"),
         // the cast is between pointers, not the arrays themselves
-        ("a as *[]i64;", "Can only cast from"),
-        ("&a as []i64;", "Can only cast to"),
-        ("&a as f64;", "Can only cast to"),
-        ("&a as *i64;", "Can only cast to"),
-        ("&a as *[3]i64;", "Can only cast to"),
-        ("&a as *[]u8;", "base types do not match"),
+        ("a as *[]i64;", "cannot cast [3]i64 to *[]i64"),
+        ("&a as []i64;", "cannot cast *[3]i64 to []i64"),
+        ("&a as f64;", "cannot cast *[3]i64 to f64"),
+        ("&a as *i64;", "cannot cast *[3]i64 to *i64"),
+        ("&a as *[3]i64;", "cannot cast *[3]i64 to *[3]i64"),
+        ("&a as *[]u8;", "their elements have different types"),
         ("&k() as *[]i64;", "cannot be an lvalue"),
         ("(&a as *[]i64) = s;", "cannot be an lvalue"),
     ] {
@@ -701,11 +721,19 @@ fn test_declaration() {
 
 #[test]
 fn test_call_errors() {
-    for statements in ["f('a', 'a');", "f(1i64, i);", "f(p, 'a');", "putchar(i);"] {
-        assert_rejects(&in_function(statements), "Call arg mismatch!");
-    }
-    for statements in ["f();", "f(1i64);", "f(1i64, 'a', 1i64);"] {
-        assert_rejects(&in_function(statements), "takes 2 arguments");
+    for (statements, message) in [
+        ("f('a', 'a');", "argument 1 of `f` must be i64, got u8"),
+        ("f(1i64, i);", "argument 2 of `f` must be u8, got i64"),
+        ("f(p, 'a');", "argument 1 of `f` must be i64, got *i64"),
+        ("putchar(i);", "argument 1 of `putchar` must be u8, got i64"),
+        ("f();", "arguments for `f`: expected 2, got 0"),
+        ("f(1i64);", "arguments for `f`: expected 2, got 1"),
+        (
+            "f(1i64, 'a', 1i64);",
+            "arguments for `f`: expected 2, got 3",
+        ),
+    ] {
+        assert_rejects(&in_function(statements), message);
     }
 }
 
@@ -766,15 +794,31 @@ fn test_statement_after_result() {
 /// A block has to end in a `result`, unless its type is void or reaching the end runs it again.
 #[test]
 fn test_undefined_result() {
-    for statements in [
-        "{ if b { result! 1i64; }; };",
-        "if b { result 1i64; };",
-        "if b { result 1i64; } else if b { result 2i64; };",
-        "if b { if b { result! 1i64; }; } else { result 2i64; };",
-        "while b { result 1i64; };",
-        "while b { result 1i64; } else { if b { result! 2i64; }; };",
+    let no_result = "this block yields i64, so it must end in a `result`";
+    for (statements, message) in [
+        ("{ if b { result! 1i64; }; };", no_result),
+        (
+            "if b { result 1i64; };",
+            "this `if` yields i64, so it must have an `else`",
+        ),
+        (
+            "if b { result 1i64; } else if b { result 2i64; };",
+            "this `if` yields i64, so it must have an `else`",
+        ),
+        (
+            "if b { if b { result! 1i64; }; } else { result 2i64; };",
+            no_result,
+        ),
+        (
+            "while b { result 1i64; };",
+            "this `while` yields i64, so it must have an `else`",
+        ),
+        (
+            "while b { result 1i64; } else { if b { result! 2i64; }; };",
+            no_result,
+        ),
     ] {
-        assert_rejects(&in_function(statements), "undefined result");
+        assert_rejects(&in_function(statements), message);
     }
     assert_accepts(&in_function(
         "if b { i = 1i64; };
@@ -808,13 +852,16 @@ fn test_if_errors() {
         ("if b {} else if i {};", "If condition must be of type bool"),
         (
             "if b { result 1i64; } else { result 'a'; };",
-            "Mismatched type",
+            "yields u8, but an earlier block of the same `if` yields i64",
         ),
         (
             "if b { result 1i64; } else if b { result 'a'; };",
-            "Mismatched type",
+            "yields u8, but an earlier block of the same `if` yields i64",
         ),
-        ("if b { result 1i64; } else {};", "Mismatched type"),
+        (
+            "if b { result 1i64; } else {};",
+            "yields void, but an earlier block of the same `if` yields i64",
+        ),
     ];
 
     for (statements, message) in cases {
@@ -897,6 +944,117 @@ fn test_function() {
         "fn f() -> void {} fn g() -> i64 {}",
     ] {
         assert_rejects(source, "match its return type");
+    }
+}
+
+/// Errors show types as they are written in the source.
+#[test]
+fn test_type_names() {
+    for (var, ty) in VARS {
+        assert_rejects(
+            &in_function(&format!("let void x = {var};")),
+            &format!("Declaration type void is not the same as initialization type {ty}"),
+        );
+    }
+}
+
+/// An error in one part of an expression, statement or program doesn't hide the errors in the others.
+#[test]
+fn test_every_error() {
+    let cases: [(&str, &[&str]); 12] = [
+        ("v + w;", &["variable v", "variable w"]),
+        ("v = w;", &["variable v", "variable w"]),
+        ("v[w];", &["variable v", "variable w"]),
+        ("i[b];", &["must be an integer", "cannot index i64"]),
+        ("f(v, w);", &["variable v", "variable w"]),
+        ("f(i, c, v);", &["expected 2, got 3", "variable v"]),
+        ("missing(v);", &["fn missing", "variable v"]),
+        ("&(v + w);", &["an lvalue", "variable v", "variable w"]),
+        (
+            "if v { w; } else if i { x; } else { y; };",
+            &[
+                "variable v",
+                "variable w",
+                "must be of type bool",
+                "variable x",
+                "variable y",
+            ],
+        ),
+        (
+            "while v { w; } else { x; };",
+            &["variable v", "variable w", "variable x"],
+        ),
+        (
+            "{ result v; w; };",
+            &["must be the last", "variable v", "variable w"],
+        ),
+        ("{ result!! v; };", &["no block to exit", "variable v"]),
+    ];
+
+    for (statements, messages) in cases {
+        assert_errors(&in_function(statements), messages);
+    }
+    assert_errors(
+        "fn f() -> void { v; } fn f() -> i64 { w; }",
+        &["defined twice", "variable v", "variable w", "return type"],
+    );
+}
+
+/// Something that is only wrong because of an earlier error is not reported.
+#[test]
+fn test_follow_on_errors() {
+    let cases: [(&str, &[&str]); 10] = [
+        // the variable is declared even if its initializer has an error
+        ("let i64 x = v; x + i;", &["variable v"]),
+        ("let i64 x = b; x + i;", &["same as initialization type"]),
+        // the type of what has an error is unknown, and matches any type
+        ("let i64 x = { result v; };", &["variable v"]),
+        ("if b { result v; } else { result i; };", &["variable v"]),
+        ("while b { result i; } else { result v; };", &["variable v"]),
+        ("{ if b { result! v; }; result i; };", &["variable v"]),
+        // so is the type of something whose parts have different types
+        (
+            "let i64 x = { if b { result! i; }; if b { result! c; }; result c; };",
+            &["but an earlier result"],
+        ),
+        (
+            "let bool x = if b { result i; } else if b { result c; } else { result c; };",
+            &["but an earlier block"],
+        ),
+        (
+            "if b { result i; } else if b { result c; };",
+            &["but an earlier block"],
+        ),
+        (
+            "let bool x = while b { result i; } else { result c; };",
+            &["While loop block has type"],
+        ),
+    ];
+
+    for (statements, messages) in cases {
+        assert_errors(&in_function(statements), messages);
+    }
+}
+
+/// An item that didn't parse may have been any function that can't be found.
+#[test]
+fn test_unparsed_item() {
+    assert_errors("fn f() -> void { g(v); } fn g( -> void {}", &["variable v"]);
+}
+
+/// A statement that didn't parse may have declared a variable or been a `result`.
+#[test]
+fn test_unparsed_statement() {
+    let cases: [(&str, &[&str]); 4] = [
+        ("fn f() -> void { let i64 x = ); x; { x; }; }", &[]),
+        ("fn f() -> i64 { result ); }", &[]),
+        ("fn f() -> i64 { { result! ); }; }", &[]),
+        // it can't have declared a variable for the statements before it
+        ("fn f() -> void { v; let i64 x = ); }", &["variable v"]),
+    ];
+
+    for (source, messages) in cases {
+        assert_errors(source, messages);
     }
 }
 

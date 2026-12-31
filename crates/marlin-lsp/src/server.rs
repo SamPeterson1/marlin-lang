@@ -48,6 +48,7 @@ use lsp_types::notification::Notification as _;
 use lsp_types::notification::PublishDiagnostics;
 use lsp_types::request::Request as _;
 use lsp_types::request::SemanticTokensFullRequest;
+use marlin_frontend::compiler::CompilerContext;
 
 use crate::diagnostics;
 use crate::semantic_tokens;
@@ -57,10 +58,11 @@ use crate::semantic_tokens;
 // -----------------------------------------------------------------------------
 
 /// The state of the language server.
-#[derive(Default)]
 struct Server {
     /// The highlighting of each open document.
     documents: HashMap<Uri, Vec<SemanticToken>>,
+    /// Stores the types of every document. It is only made once, as its memory is never freed.
+    ctx: CompilerContext<'static>,
 }
 
 // -----------------------------------------------------------------------------
@@ -81,7 +83,7 @@ struct Server {
 pub fn run(connection: Connection) -> Result<(), Box<dyn Error + Send + Sync>> {
     connection.initialize(serde_json::to_value(capabilities())?)?;
 
-    let mut server = Server::default();
+    let mut server = Server { documents: HashMap::new(), ctx: CompilerContext::leak() };
     for message in &connection.receiver {
         match message {
             Message::Request(request) => {
@@ -205,7 +207,7 @@ impl Server {
             .insert(uri.clone(), semantic_tokens::highlight(source));
         publish(PublishDiagnosticsParams::new(
             uri,
-            diagnostics::diagnose(source),
+            diagnostics::diagnose(source, self.ctx),
             Some(version),
         ))
     }
