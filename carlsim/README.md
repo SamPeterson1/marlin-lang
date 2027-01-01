@@ -12,12 +12,10 @@ mkdir -p build
 cargo run --release -p marlinc -- carlsim/carlsim.mar
 ```
 
-The opening book is not in this repository. The engine looks for `Book/Book.txt` in the directory it is run from, so
-run it from a checkout of the C version to use the book:
+Then run it from the same directory, which has the opening book that it looks for, `Book/Book.txt`:
 
 ```sh
-cd ../carlsim
-../marlin-lang/build/output
+./build/output
 ```
 
 `marlinc` does not optimize. This makes the engine about 4 times faster:
@@ -48,6 +46,23 @@ The data layout is required: `marlinc` does not write one, and `opt` and `llc` t
 | `perft <depth>` | Counts positions |
 | `pgn <file>...` | Adds the moves of games to `Book/Book.txt`, which must exist |
 | `quit` | |
+
+## Playing against other engines
+
+The engine speaks enough [UCI](https://www.chessprogramming.org/UCI) to play in a chess GUI or a match runner. Use the
+optimized build, and set the working directory to the one that has `Book/Book.txt`. For example, with
+[cutechess](https://github.com/cutechess/cutechess), from the root directory of the repository:
+
+```sh
+cutechess-cli -engine name=Carlsim cmd=build/carlsim dir=. -engine name=Stockfish cmd=stockfish \
+    "option.Skill Level=0" -each proto=uci tc=60+0.5 -games 10 -pgnout games.pgn
+```
+
+It supports `uci`, `isready`, `ucinewgame`, `setoption name OwnBook value <true|false>`, `position`, `quit`, and `go` with
+`depth`, `movetime`, or `wtime`, `btime`, `winc`, `binc` and `movestogo`. Without any of them, `go` searches to depth 6.
+
+The engine can't read input while it searches, so `stop` has no effect, `go infinite` searches to depth 6, and there is no
+pondering. It does not see draws by repetition or the 50-move rule.
 
 ## Encodings
 

@@ -64,7 +64,13 @@ struct Carlsim {
 
     last_move: i32,
     last_game_state: i32,
-    last_capture: i32
+    last_capture: i32,
+
+    quiet: bool,
+    use_book: bool,
+    book_missed: bool,
+    deadline: i64,
+    stopped: bool
 }
 
 struct Random {
@@ -81,7 +87,7 @@ struct Reader {
 }
 
 struct Args {
-    text: [64][257]u8,
+    text: [2048][257]u8,
     count: i32
 }
 
@@ -90,24 +96,26 @@ struct KeyValuePair {
     value: [33]u8
 }
 
+fn put(c: u8) -> void {
+    let [1]u8 text;
+    text[0] = c;
+    write(1, &text as *[]u8, 1i64);
+}
+
 fn print(str: *[]u8) -> void {
-    let i32 i = 0;
-    while (*str)[i] != '\0' {
-        putchar((*str)[i]);
-        i = i + 1;
-    };
+    write(1, str, str_len(str) as i64);
 }
 
 fn print_u64(n: u64) -> void {
     if n > 9u64 {
         print_u64(n / 10u64);
     };
-    putchar('0' + (n % 10u64) as u8);
+    put('0' + (n % 10u64) as u8);
 }
 
 fn print_i64(n: i64) -> void {
     if n < 0i64 {
-        putchar('-');
+        put('-');
         print_u64((-n) as u64);
     } else {
         print_u64(n as u64);
@@ -121,10 +129,10 @@ fn print_int(n: i32) -> void {
 fn print_f64(n: f64) -> void {
     let u64 millionths = (n * 1000000.0f64 + 0.5f64) as u64;
     print_u64(millionths / 1000000u64);
-    putchar('.');
+    put('.');
     let u64 place = 100000u64;
     while place > 0u64 {
-        putchar('0' + (millionths / place % 10u64) as u8);
+        put('0' + (millionths / place % 10u64) as u8);
         place = place / 10u64;
     };
 }
@@ -269,10 +277,10 @@ fn print_bitboard(bitboard: u64) -> void {
             });
             file = file + 1;
         };
-        putchar('\n');
+        put('\n');
         rank = rank - 1;
     };
-    putchar('\n');
+    put('\n');
 }
 
 fn turn_of(g: *Carlsim) -> i32 {
@@ -460,9 +468,9 @@ fn set_square(g: *Carlsim, square: i32, piece: i32) -> void {
 }
 
 fn print_board(g: *Carlsim) -> void {
-    putchar(27u8);
+    put(27u8);
     print("[1;1H" as *[]u8);
-    putchar(27u8);
+    put(27u8);
     print("[2J" as *[]u8);
     let i32 row = 0;
     while row < 8 {
@@ -474,8 +482,8 @@ fn print_board(g: *Carlsim) -> void {
         while column < 8 {
             let i32 file = if (*g).flipped { result 7 - column; } else { result column; };
             print("| " as *[]u8);
-            putchar(piece_to_char((*g).codes[rank * 8 + file]));
-            putchar(' ');
+            put(piece_to_char((*g).codes[rank * 8 + file]));
+            put(' ');
             column = column + 1;
         };
         print("|\n" as *[]u8);
@@ -526,7 +534,7 @@ fn print_fen(g: *Carlsim) -> void {
                     print_int(skipped);
                     skipped = 0;
                 };
-                putchar(piece_to_char(piece));
+                put(piece_to_char(piece));
             };
             file = file + 1;
         };
@@ -534,25 +542,25 @@ fn print_fen(g: *Carlsim) -> void {
             print_int(skipped);
         };
         if rank != 0 {
-            putchar('/');
+            put('/');
         };
         rank = rank - 1;
     };
     print(if turn_of(g) == 0 { result " w " as *[]u8; } else { result " b " as *[]u8; });
-    if has_castle_right(g, 2) { putchar('K'); };
-    if has_castle_right(g, 1) { putchar('Q'); };
-    if has_castle_right(g, 8) { putchar('k'); };
-    if has_castle_right(g, 4) { putchar('q'); };
-    if ((*g).game_state & 0xF) == 0 { putchar('-'); };
-    putchar(' ');
+    if has_castle_right(g, 2) { put('K'); };
+    if has_castle_right(g, 1) { put('Q'); };
+    if has_castle_right(g, 8) { put('k'); };
+    if has_castle_right(g, 4) { put('q'); };
+    if ((*g).game_state & 0xF) == 0 { put('-'); };
+    put(' ');
     let i32 ep_file = get_ep_file(g);
     if ep_file >= 0 {
-        putchar('a' + ep_file as u8);
-        putchar(if turn_of(g) == 0 { result '6'; } else { result '3'; });
+        put('a' + ep_file as u8);
+        put(if turn_of(g) == 0 { result '6'; } else { result '3'; });
     } else {
-        putchar('-');
+        put('-');
     };
-    putchar(' ');
+    put(' ');
     print_int(halfmove_counter(g));
     print(" 0" as *[]u8);
 }
@@ -1192,16 +1200,16 @@ fn find_legal_move(move: i32, moves: *[]i32, count: i32) -> i32 {
 }
 
 fn print_square(square: i32) -> void {
-    putchar('a' + (square % 8) as u8);
-    putchar('1' + (square / 8) as u8);
+    put('a' + (square % 8) as u8);
+    put('1' + (square / 8) as u8);
 }
 
 fn print_move(move: i32) -> void {
     print_square(move_origin(move));
     print_square(move_dest(move));
     if is_promotion(move) {
-        putchar('=');
-        putchar((*"NBRQ")[(move_special(move) >> 12) - 8]);
+        put('=');
+        put((*"NBRQ")[(move_special(move) >> 12) - 8]);
     };
 }
 
@@ -1209,12 +1217,12 @@ fn print_moves(moves: *[]i32, count: i32) -> void {
     let i32 i = 0;
     while i < count {
         print_move((*moves)[i]);
-        putchar('\n');
+        put('\n');
         i = i + 1;
     };
     print("Count: " as *[]u8);
     print_int(count);
-    putchar('\n');
+    put('\n');
 }
 
 fn promotion_from_char(c: u8) -> i32 {
@@ -1424,8 +1432,18 @@ fn order_moves(g: *Carlsim, moves: *[]i32, count: i32) -> void {
     };
 }
 
+fn out_of_time(g: *Carlsim) -> bool {
+    if (*g).deadline != 0i64 and (*g).positions_searched % 1024 == 0 and centiseconds() >= (*g).deadline {
+        (*g).stopped = true;
+    };
+    result (*g).stopped;
+}
+
 fn quiescence(g: *Carlsim, alpha: i32, beta: i32) -> i32 {
     (*g).positions_searched = (*g).positions_searched + 1;
+    if out_of_time(g) {
+        result! 0;
+    };
     let i32 eval = evaluate(g);
     if eval >= beta {
         result! beta;
@@ -1445,6 +1463,9 @@ fn quiescence(g: *Carlsim, alpha: i32, beta: i32) -> i32 {
             let i32 capture = make_move(g, move);
             eval = -quiescence(g, -beta, -alpha);
             unmake_move(g, move, capture, game_state);
+            if (*g).stopped {
+                result!!! 0;
+            };
             if eval >= beta {
                 result!!! beta;
             };
@@ -1485,12 +1506,15 @@ fn negamax(g: *Carlsim, depth: i32, alpha: i32, beta: i32, distance: i32) -> i32
         let i32 eval = -negamax(g, depth - 1, -beta, -alpha, distance + 1);
         (*g).positions_searched = (*g).positions_searched + 1;
         unmake_move(g, moves[i], capture, game_state);
-        if distance == 0 {
+        if (*g).stopped {
+            result!! 0;
+        };
+        if distance == 0 and !(*g).quiet {
             print("Searched move " as *[]u8);
             print_int(i + 1);
-            putchar('/');
+            put('/');
             print_int(count);
-            putchar('\n');
+            put('\n');
         };
         if eval >= beta {
             tt_store(g, eval, depth, 2, moves[i]);
@@ -1538,12 +1562,16 @@ fn find_book_move(book: *Reader, key: u64) -> i32 {
 fn get_book_move(g: *Carlsim) -> i32 {
     let Reader book;
     if !reader_open(&book, "Book/Book.txt" as *[]u8, 0) {
-        print("Couldn't open Book/Book.txt\n" as *[]u8);
+        if !(*g).quiet {
+            print("Couldn't open Book/Book.txt\n" as *[]u8);
+        };
         result! 0;
     };
-    print("Opened book\nKey: " as *[]u8);
-    print_u64((*g).zobrist);
-    putchar('\n');
+    if !(*g).quiet {
+        print("Opened book\nKey: " as *[]u8);
+        print_u64((*g).zobrist);
+        put('\n');
+    };
     let i32 move = find_book_move(&book, (*g).zobrist);
     reader_close(&book);
 
@@ -1567,7 +1595,7 @@ fn find_best_move(g: *Carlsim, depth: i32) -> i32 {
         negamax(g, d, -65536, 65536, 0);
         print("Depth searched: " as *[]u8);
         print_int(d);
-        putchar('\n');
+        put('\n');
         d = d + 1;
     };
     let i64 elapsed = centiseconds() - start;
@@ -1575,7 +1603,7 @@ fn find_best_move(g: *Carlsim, depth: i32) -> i32 {
     print_i64(elapsed * 10i64);
     print(" ms\n\nPositions searched: " as *[]u8);
     print_int((*g).positions_searched);
-    putchar('\n');
+    put('\n');
     if elapsed > 0i64 {
         print_f64((*g).positions_searched as f64 * 100.0f64 / elapsed as f64);
         print(" Nodes/sec\n" as *[]u8);
@@ -1622,16 +1650,16 @@ fn perft(g: *Carlsim, depth: i32) -> void {
             unmake_move(g, moves[i], capture, game_state);
             total = total + nodes;
             print_i64(nodes);
-            putchar(' ');
+            put(' ');
             print_int(move_special(moves[i]));
-            putchar('\n');
+            put('\n');
         };
         i = i + 1;
     };
     let i64 elapsed = centiseconds() - start;
     print("\nTotal nodes searched: " as *[]u8);
     print_i64(total);
-    putchar('\n');
+    put('\n');
     if elapsed > 0i64 {
         print("Average perft speed: " as *[]u8);
         print_f64((*g).moves_generated as f64 * 100.0f64 / elapsed as f64);
@@ -1865,7 +1893,7 @@ fn arg(args: *Args, index: i32) -> *[]u8 {
 
 fn read_args(args: *Args) -> bool {
     let i32 i = 0;
-    while i < 64 {
+    while i < 2048 {
         (*args).text[i][0] = '\0';
         i = i + 1;
     };
@@ -1893,15 +1921,15 @@ fn read_args(args: *Args) -> bool {
             in_quotes = !in_quotes;
         } else if c <= ' ' as i32 and !in_quotes {
             in_token = false;
-        } else if (*args).count <= 64 and length < 256 {
+        } else if (*args).count <= 2048 and length < 256 {
             (*args).text[(*args).count - 1][length] = c as u8;
             length = length + 1;
             (*args).text[(*args).count - 1][length] = '\0';
         };
         c = getchar();
     };
-    if (*args).count > 64 {
-        (*args).count = 64;
+    if (*args).count > 2048 {
+        (*args).count = 2048;
     };
     result true;
 }
@@ -1921,7 +1949,7 @@ fn cmd_move(g: *Carlsim, args: *Args) -> void {
         if move != 0 {
             print("Move eval: " as *[]u8);
             print_int(eval_move(g, move));
-            putchar('\n');
+            put('\n');
             play_move(g, move);
             print_board(g);
         } else {
@@ -1944,7 +1972,7 @@ fn cmd_ai(g: *Carlsim, args: *Args) -> void {
     } else {
         print("Move: " as *[]u8);
         print_move(move);
-        putchar('\n');
+        put('\n');
     };
 }
 
@@ -1977,7 +2005,7 @@ fn cmd_pgn(g: *Carlsim, args: *Args) -> void {
     while i < (*args).count {
         print("Loading pgn: " as *[]u8);
         print(arg(args, i));
-        putchar('\n');
+        put('\n');
         if !parse_pgn(g, arg(args, i)) {
             print("Couldn't open it or Book/Book.txt\n" as *[]u8);
         };
@@ -1985,6 +2013,200 @@ fn cmd_pgn(g: *Carlsim, args: *Args) -> void {
     };
     (*g).last_move = 0;
     load_start_position(g);
+}
+
+fn print_uci_move(move: i32) -> void {
+    if move == 0 {
+        print("0000" as *[]u8);
+        result! {};
+    };
+    print_square(move_origin(move));
+    print_square(move_dest(move));
+    if is_promotion(move) {
+        put((*"nbrq")[(move_special(move) >> 12) - 8]);
+    };
+}
+
+fn parse_uci_move(g: *Carlsim, str: *[]u8) -> i32 {
+    let i32 len = str_len(str);
+    if len != 4 and len != 5 {
+        result! 0;
+    };
+    let i32 special = if len == 5 {
+        result promotion_from_char((*str)[4] - 32u8);
+    } else {
+        result 0;
+    };
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    result find_legal_move(create_move(square_from_str(str, 0), square_from_str(str, 2), special), &moves as *[]i32, count);
+}
+
+fn cmd_uci() -> void {
+    print("id name Carlsim\nid author Sam Peterson\n" as *[]u8);
+    print("option name OwnBook type check default true\nuciok\n" as *[]u8);
+}
+
+fn cmd_new_game(g: *Carlsim) -> void {
+    let i32 i = 0;
+    while i < 65536 {
+        (*g).tt[i].key = 0u64;
+        (*g).tt[i].best_move = 0;
+        (*g).tt[i].depth = 0;
+        i = i + 1;
+    };
+    (*g).book_missed = false;
+    load_start_position(g);
+}
+
+fn cmd_set_option(g: *Carlsim, args: *Args) -> void {
+    if str_eq(arg(args, 2), "OwnBook" as *[]u8) {
+        (*g).use_book = str_eq(arg(args, 4), "true" as *[]u8);
+    };
+}
+
+fn cmd_uci_position(g: *Carlsim, args: *Args) -> void {
+    let i32 i = 2;
+    if str_eq(arg(args, 1), "fen" as *[]u8) {
+        let [512]u8 fen;
+        let i32 length = 0;
+        while i < (*args).count and !str_eq(arg(args, i), "moves" as *[]u8) {
+            let *[]u8 field = arg(args, i);
+            let i32 j = 0;
+            while (*field)[j] != '\0' and length < 510 {
+                fen[length] = (*field)[j];
+                length = length + 1;
+                j = j + 1;
+            };
+            fen[length] = ' ';
+            length = length + 1;
+            i = i + 1;
+            if length > 510 {
+                result! {};
+            };
+        };
+        fen[length] = '\0';
+        load_fen(g, &fen as *[]u8);
+    } else {
+        load_start_position(g);
+    };
+    (*g).last_move = 0;
+    i = i + 1;
+    if i >= (*args).count {
+        (*g).book_missed = false;
+    };
+    while i < (*args).count {
+        let i32 move = parse_uci_move(g, arg(args, i));
+        if move == 0 {
+            print("info string illegal move " as *[]u8);
+            print(arg(args, i));
+            put('\n');
+            result! {};
+        };
+        make_move(g, move);
+        i = i + 1;
+    };
+}
+
+fn go_option(args: *Args, name: *[]u8) -> i32 {
+    let i32 i = 1;
+    result while i < (*args).count - 1 {
+        if str_eq(arg(args, i), name) {
+            result! parse_int(arg(args, i + 1));
+        };
+        i = i + 1;
+    } else {
+        result 0;
+    };
+}
+
+fn time_budget(g: *Carlsim, args: *Args) -> i32 {
+    let i32 move_time = go_option(args, "movetime" as *[]u8);
+    if move_time > 0 {
+        result! if move_time > 60 { result move_time - 30; } else { result move_time / 2; };
+    };
+    let bool white = turn_of(g) == 0;
+    let i32 time = go_option(args, if white { result "wtime" as *[]u8; } else { result "btime" as *[]u8; });
+    let i32 increment = go_option(args, if white { result "winc" as *[]u8; } else { result "binc" as *[]u8; });
+    if time <= 0 {
+        result! if increment > 0 { result 10; } else { result 0; };
+    };
+    let i32 moves_left = go_option(args, "movestogo" as *[]u8);
+    if moves_left <= 0 or moves_left > 30 {
+        moves_left = 30;
+    };
+    let i32 budget = time / (moves_left + 1) + increment * 3 / 4;
+    let i32 most = time / 2 - 30;
+    if budget > most {
+        budget = most;
+    };
+    result if budget < 10 { result 10; } else { result budget; };
+}
+
+fn print_search_info(g: *Carlsim, depth: i32, eval: i32, elapsed: i64) -> void {
+    print("info depth " as *[]u8);
+    print_int(depth);
+    print(" score cp " as *[]u8);
+    print_int(eval);
+    print(" nodes " as *[]u8);
+    print_int((*g).positions_searched);
+    print(" time " as *[]u8);
+    print_i64(elapsed * 10i64);
+    print(" pv " as *[]u8);
+    print_uci_move((*g).best_move);
+    put('\n');
+}
+
+fn uci_search(g: *Carlsim, depth: i32, budget: i64) -> i32 {
+    let i64 start = centiseconds();
+    if (*g).use_book and !(*g).book_missed {
+        let i32 book_move = get_book_move(g);
+        if book_move != 0 {
+            result!! book_move;
+        };
+        (*g).book_missed = true;
+    };
+
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    if count == 0 {
+        result! 0;
+    };
+    order_moves(g, &moves as *[]i32, count);
+    (*g).best_move = moves[0];
+    (*g).positions_searched = 0;
+    (*g).stopped = false;
+    (*g).deadline = if budget > 0i64 { result start + budget; } else { result 0i64; };
+    let i32 d = 1;
+    while d <= depth {
+        let i32 eval = negamax(g, d, -65536, 65536, 0);
+        if (*g).stopped {
+            result! {};
+        };
+        let i64 elapsed = centiseconds() - start;
+        print_search_info(g, d, eval, elapsed);
+        if budget > 0i64 and (count == 1 or elapsed * 2i64 > budget) {
+            result! {};
+        };
+        d = d + 1;
+    };
+    (*g).deadline = 0i64;
+    (*g).stopped = false;
+    result (*g).best_move;
+}
+
+fn cmd_go(g: *Carlsim, args: *Args) -> void {
+    let i32 budget = time_budget(g, args);
+    let i32 depth = go_option(args, "depth" as *[]u8);
+    if depth <= 0 {
+        depth = if budget > 0 { result 64; } else { result 6; };
+    };
+    (*g).quiet = true;
+    let i32 move = uci_search(g, depth, ((budget + 9) / 10) as i64);
+    (*g).quiet = false;
+    print("bestmove " as *[]u8);
+    print_uci_move(move);
+    put('\n');
 }
 
 fn execute(g: *Carlsim, args: *Args) -> bool {
@@ -2017,22 +2239,22 @@ fn execute(g: *Carlsim, args: *Args) -> bool {
     } else if str_eq(name, "eval" as *[]u8) {
         print("Eval: " as *[]u8);
         print_int(evaluate(g));
-        putchar('\n');
+        put('\n');
     } else if str_eq(name, "mate" as *[]u8) {
         update_mate_status(g);
         print("Mate status " as *[]u8);
         print_int((*g).mate_status);
-        putchar('\n');
+        put('\n');
     } else if str_eq(name, "pseudo" as *[]u8) {
         print_int(generate_pseudo_legal_moves(g, &moves as *[]i32, 0));
-        putchar('\n');
+        put('\n');
     } else if str_eq(name, "key" as *[]u8) {
         if compute_zobrist(g) != (*g).zobrist {
             print("Error. Keys don't match.\n" as *[]u8);
         };
         print("Key: " as *[]u8);
         print_u64((*g).zobrist);
-        putchar('\n');
+        put('\n');
     } else if str_eq(name, "san" as *[]u8) {
         cmd_san(g, args);
     } else if str_eq(name, "book" as *[]u8) {
@@ -2042,8 +2264,22 @@ fn execute(g: *Carlsim, args: *Args) -> bool {
     } else if str_eq(name, "flip" as *[]u8) {
         (*g).flipped = !(*g).flipped;
     } else if str_eq(name, "position" as *[]u8) {
-        print_fen(g);
-        putchar('\n');
+        if (*args).count > 1 {
+            cmd_uci_position(g, args);
+        } else {
+            print_fen(g);
+            put('\n');
+        };
+    } else if str_eq(name, "uci" as *[]u8) {
+        cmd_uci();
+    } else if str_eq(name, "isready" as *[]u8) {
+        print("readyok\n" as *[]u8);
+    } else if str_eq(name, "ucinewgame" as *[]u8) {
+        cmd_new_game(g);
+    } else if str_eq(name, "setoption" as *[]u8) {
+        cmd_set_option(g, args);
+    } else if str_eq(name, "go" as *[]u8) {
+        cmd_go(g, args);
     };
     result true;
 }
@@ -2390,6 +2626,7 @@ fn main() -> i32 {
     };
     let *Carlsim g = memory as u64 as *Carlsim;
 
+    (*g).use_book = true;
     clear_log();
     init_tables(g);
     init_move_generator(g);
