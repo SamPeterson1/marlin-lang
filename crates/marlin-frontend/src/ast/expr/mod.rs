@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -19,6 +19,7 @@ mod call_expr;
 mod if_expr;
 mod literal_expr;
 mod loop_expr;
+mod struct_literal;
 mod var_expr;
 
 // -----------------------------------------------------------------------------
@@ -31,6 +32,7 @@ pub use if_expr::IfExpr;
 pub use literal_expr::Literal;
 pub use literal_expr::LiteralExpr;
 pub use loop_expr::LoopExpr;
+pub use struct_literal::StructLiteral;
 pub use var_expr::VarExpr;
 
 use std::fmt::Debug;
@@ -54,6 +56,8 @@ use strum::VariantArray;
 use crate::ast::ParsedType;
 use crate::ast::TokenIter;
 use crate::ast::statement::Statement;
+#[cfg(test)]
+use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::lexer::Position;
@@ -112,6 +116,12 @@ pub type CastExpr = tree::CastExpr<Expr, ParsedType>;
 /// AST node for an assignment expression.
 pub type AssignmentExpr = tree::AssignmentExpr<Expr, Expr>;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldExpr {
+    pub expr: SimpleSpanned<Box<Expr>, Position>,
+    pub field_name: SimpleSpanned<String, Position>,
+}
+
 /// AST node for an expression.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(EnumDiscriminants))]
@@ -123,6 +133,7 @@ pub enum Expr {
     Deref(SimpleSpanned<Box<Expr>, Position>),
     AddressOf(SimpleSpanned<Box<Expr>, Position>),
     Index(SimpleSpanned<IndexExpr, Position>),
+    Field(SimpleSpanned<FieldExpr, Position>),
     Cast(SimpleSpanned<CastExpr, Position>),
     Primary(SimpleSpanned<PrimaryExpr, Position>),
 }
@@ -316,6 +327,19 @@ impl Expr {
         }
     }
 
+    fn fold_field<'src, I: TokenIter<'src>>(
+        expr: SimpleSpanned<Box<Expr>, Position>,
+        field_name: SimpleSpanned<String, Position>,
+        extra: &mut FoldExtra<'src, '_, I>,
+    ) -> SimpleSpanned<Box<Expr>, Position> {
+        let span = extra.span();
+        let field = FieldExpr { expr, field_name };
+        Spanned {
+            inner: Box::new(Expr::Field(Spanned { inner: field, span })),
+            span,
+        }
+    }
+
     /// Builds the node for a cast, for the pratt parser in `parser`.
     ///
     /// # Arguments
@@ -494,6 +518,17 @@ impl Expr {
                             ),
                         Self::fold_index,
                     ),
+                    postfix(
+                        13,
+                        just(Token::Dot)
+                            .labelled("operator")
+                            .ignore_then(
+                                select! { Token::Identifier(identifier) => identifier}
+                                    .labelled("identifier")
+                                    .spanned(),
+                            ),
+                        Self::fold_field,
+                    ),
                 ))
                 .map(|expr: SimpleSpanned<Box<Expr>, Position>| *expr.inner)
         })
@@ -524,7 +559,7 @@ impl PrimaryExpr {
             BlockExpr::parser(statement)
                 .spanned()
                 .map(Self::Block),
-            LiteralExpr::parser()
+            LiteralExpr::parser(expr.clone())
                 .spanned()
                 .map(Self::Literal),
             CallExpr::parser(expr.clone())
@@ -661,6 +696,22 @@ impl IndexExpr {
 }
 
 #[cfg(test)]
+impl FieldExpr {
+    pub fn random(rng: &mut StdRng, depth: u32) -> Self {
+        Self {
+            expr: Expr::random_operand(rng, depth, 13),
+            field_name: zero_spanned(rand_identifier(rng)),
+        }
+    }
+
+    pub fn into_tokens(self, tokens: &mut Vec<Token>) {
+        self.expr.inner.into_tokens(tokens);
+        tokens.push(Token::Dot);
+        tokens.push(Token::Identifier(self.field_name.inner));
+    }
+}
+
+#[cfg(test)]
 impl CastExpr {
     /// Generates a random cast.
     ///
@@ -732,6 +783,7 @@ impl Expr {
             ExprKind::Deref => Self::Deref(Self::random_operand(rng, inner, 12)),
             ExprKind::AddressOf => Self::AddressOf(Self::random_operand(rng, inner, 12)),
             ExprKind::Index => Self::Index(zero_spanned(IndexExpr::random(rng, inner))),
+            ExprKind::Field => Self::Field(zero_spanned(FieldExpr::random(rng, inner))),
             ExprKind::Cast => Self::Cast(zero_spanned(CastExpr::random(rng, inner))),
             ExprKind::Primary => Self::Primary(zero_spanned(PrimaryExpr::random(rng, inner))),
         }
@@ -787,6 +839,7 @@ impl Expr {
                 expr.inner.into_tokens(tokens);
             }
             Self::Index(index) => index.inner.into_tokens(tokens),
+            Self::Field(field) => field.inner.into_tokens(tokens),
             Self::Cast(cast) => cast.inner.into_tokens(tokens),
             Self::Primary(primary) => primary.inner.into_tokens(tokens),
         }
@@ -802,6 +855,7 @@ impl Expr {
             Self::Cast(_) => 11,
             Self::Unary(_) | Self::Deref(_) | Self::AddressOf(_) => 12,
             Self::Index(_) => 13,
+            Self::Field(_) => 13,
             Self::Primary(_) => 14,
         }
     }
@@ -832,7 +886,9 @@ impl PrimaryExpr {
             .choose(rng)
             .unwrap();
         match kind {
-            PrimaryExprKind::Literal => Self::Literal(zero_spanned(LiteralExpr::random(rng))),
+            PrimaryExprKind::Literal => {
+                Self::Literal(zero_spanned(LiteralExpr::random(rng, depth)))
+            }
             PrimaryExprKind::Call => Self::Call(zero_spanned(CallExpr::random(rng, depth))),
             PrimaryExprKind::Var => Self::Var(zero_spanned(VarExpr::random(rng))),
             PrimaryExprKind::Parens => {

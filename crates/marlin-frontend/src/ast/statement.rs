@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -34,6 +34,7 @@ use crate::ast::DeclarationStatement;
 use crate::ast::Expr;
 use crate::ast::ResultStatement;
 use crate::ast::TokenIter;
+use crate::ast::expr::StructLiteral;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::lexer::Position;
@@ -70,8 +71,8 @@ impl Statement {
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         // `node` is the recursive handle passed down to every parser that contains statements
         recursive(|node| {
-            let recovery = Self::recovery_parser(node.clone());
-            let expr = Expr::parser(node).boxed();
+            let expr = Expr::parser(node.clone()).boxed();
+            let recovery = Self::recovery_parser(node, expr.clone());
 
             // if only the `;` is missing, report it and carry on from the same token
             let semicolon = just(Token::Semicolon)
@@ -99,11 +100,16 @@ impl Statement {
     ///
     /// # Arguments
     /// - `statement`: the statement parser, for the statements inside the blocks.
-    fn recovery_parser<'src, I: TokenIter<'src>>(statement: parser!(Self)) -> parser!(Self) {
+    fn recovery_parser<'src, I: TokenIter<'src>>(
+        statement: parser!(Self),
+        expr: parser!(Expr),
+    ) -> parser!(Self) {
         let statement_start = any()
             .filter(Token::starts_statement)
             .ignored();
-        let block = BlockExpr::parser(statement).ignored();
+        let block = BlockExpr::parser(statement)
+            .ignored()
+            .or(StructLiteral::parser(expr).ignored());
         let skippable_token = none_of([Token::Semicolon, Token::LeftCurly, Token::RightCurly])
             .filter(|token: &Token| !token.starts_statement() && !token.starts_item())
             .ignored();

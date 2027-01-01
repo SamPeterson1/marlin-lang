@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -110,23 +110,29 @@ pub fn parse<O>(
     parser: impl Parser<'static, Tokens, O, extra::Err<ParseError>>,
     source: &str,
 ) -> Result<O, Vec<ParseError>> {
-    parse_tokens(parser, lex(source))
+    parse_tokens(parser, lex(source).into_iter())
 }
 
 /// Parses a whole list of tokens.
 ///
 /// # Arguments
 /// - `parser`: the parser to run.
-/// - `tokens`: the tokens and their spans, all of which must be parsed.
+/// - `tokens`: the tokens and their spans, all of which must be parsed. The parser clones the iterator to
+///   backtrack, so for a long list use `iter().cloned()`: cloning an `into_iter()` copies every token left.
 ///
 /// # Returns
 /// What `parser` made, or `Err` with the parse errors.
-pub fn parse_tokens<O>(
-    parser: impl Parser<'static, Tokens, O, extra::Err<ParseError>>,
-    tokens: Vec<(Token, SimpleSpan<Position>)>,
-) -> Result<O, Vec<ParseError>> {
+pub fn parse_tokens<'src, I: TokenIter<'src>, O>(
+    parser: impl Parser<
+        'src,
+        IterInput<I, SimpleSpan<Position>>,
+        O,
+        extra::Err<Rich<'src, Token, SimpleSpan<Position>>>,
+    >,
+    tokens: I,
+) -> Result<O, Vec<Rich<'src, Token, SimpleSpan<Position>>>> {
     parser
-        .parse(IterInput::new(tokens.into_iter(), ZERO_SPAN))
+        .parse(IterInput::new(tokens, ZERO_SPAN))
         .into_result()
 }
 

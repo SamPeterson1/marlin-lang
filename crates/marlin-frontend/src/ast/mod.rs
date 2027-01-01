@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -42,6 +42,7 @@ mod fn_item;
 mod parsed_type;
 mod result_statement;
 mod statement;
+mod struct_item;
 
 // -----------------------------------------------------------------------------
 // Imports
@@ -61,6 +62,7 @@ pub use expr::Literal;
 pub use expr::LiteralExpr;
 pub use expr::LoopExpr;
 pub use expr::PrimaryExpr;
+pub use expr::StructLiteral;
 pub use expr::UnaryExpr;
 pub use expr::UnaryOperator;
 pub use expr::VarExpr;
@@ -70,6 +72,7 @@ pub use parsed_type::BasicType;
 pub use parsed_type::ParsedType;
 pub use result_statement::ResultStatement;
 pub use statement::Statement;
+pub use struct_item::StructItem;
 
 use chumsky::input::IterInput;
 use chumsky::prelude::*;
@@ -78,6 +81,12 @@ use chumsky::span::SimpleSpanned;
 use rand::RngExt;
 #[cfg(test)]
 use rand::rngs::StdRng;
+#[cfg(test)]
+use rand::seq::IteratorRandom;
+#[cfg(test)]
+use strum::EnumDiscriminants;
+#[cfg(test)]
+use strum::VariantArray;
 
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
@@ -92,8 +101,11 @@ use crate::lexer::Token;
 
 /// AST node for a top-level item of a program.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(EnumDiscriminants))]
+#[cfg_attr(test, strum_discriminants(name(ProgramItemKind), derive(VariantArray)))]
 pub enum ProgramItem {
     Fn(SimpleSpanned<FnItem, Position>),
+    Struct(SimpleSpanned<StructItem, Position>),
     /// An item that didn't parse. Its errors have been reported.
     Error,
 }
@@ -155,7 +167,7 @@ impl Program {
 
     /// Parses a whole program.
     ///
-    /// Program = FnItem* ;
+    /// Program = ( FnItem | StructItem )* ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         // after an error, skip to the start of the next item
         let recovery = any()
@@ -168,7 +180,10 @@ impl Program {
 
         FnItem::parser()
             .spanned()
-            .map(|item| ProgramItem::Fn(item))
+            .map(ProgramItem::Fn)
+            .or(StructItem::parser()
+                .spanned()
+                .map(ProgramItem::Struct))
             .recover_with(via_parser(recovery))
             .spanned()
             .repeated()
@@ -178,14 +193,34 @@ impl Program {
 }
 
 #[cfg(test)]
+impl ProgramItemKind {
+    /// Whether items of this kind come from valid source.
+    fn is_valid(self) -> bool {
+        match self {
+            Self::Fn | Self::Struct => true,
+            Self::Error => false,
+        }
+    }
+}
+
+#[cfg(test)]
 impl ProgramItem {
-    /// Generates a random item.
+    /// Generates a random item, which is never an `Error`.
     ///
     /// # Arguments
     /// - `rng`: the source of randomness.
     /// - `depth`: how deeply the expressions in it may nest.
     pub fn random(rng: &mut StdRng, depth: u32) -> Self {
-        Self::Fn(zero_spanned(FnItem::random(rng, depth)))
+        let kind = ProgramItemKind::VARIANTS
+            .iter()
+            .filter(|kind| kind.is_valid())
+            .choose(rng)
+            .unwrap();
+        match kind {
+            ProgramItemKind::Fn => Self::Fn(zero_spanned(FnItem::random(rng, depth))),
+            ProgramItemKind::Struct => Self::Struct(zero_spanned(StructItem::random(rng))),
+            ProgramItemKind::Error => unreachable!("not a valid item"),
+        }
     }
 
     /// Appends the tokens of the item.
@@ -197,7 +232,8 @@ impl ProgramItem {
     /// If the item is an `Error`, which doesn't keep its tokens.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         match self {
-            Self::Fn(item) => item.inner.into_tokens(tokens),
+            Self::Fn(fn_item) => fn_item.inner.into_tokens(tokens),
+            Self::Struct(struct_item) => struct_item.inner.into_tokens(tokens),
             Self::Error => panic!("an error item has no tokens"),
         }
     }

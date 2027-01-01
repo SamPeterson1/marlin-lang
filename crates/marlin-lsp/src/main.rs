@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -14,9 +14,11 @@
 // Modules
 // -----------------------------------------------------------------------------
 
+mod arg_uses;
 mod diagnostics;
 mod semantic_tokens;
 mod server;
+mod struct_names;
 
 // -----------------------------------------------------------------------------
 // Imports

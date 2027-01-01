@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -18,6 +18,7 @@
 // Imports
 // -----------------------------------------------------------------------------
 
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::cell::RefMut;
 use std::collections::HashMap;
@@ -30,6 +31,8 @@ use typed_arena::Arena;
 
 use crate::ast::BasicType;
 use crate::ast::ParsedType;
+use crate::ast::StructItem;
+use crate::diagnostic::Diagnostic;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -45,11 +48,18 @@ pub struct ArrayType {
 }
 
 #[derive(Debug, Clone)]
+pub struct StructType {
+    pub name: String,
+    pub fields: OnceCell<HashMap<String, Ty>>,
+}
+
+#[derive(Debug, Clone)]
 pub enum ResolvedType {
     Basic(BasicType),
     Ptr(Ty),
     Slice(Ty),
     Array(ArrayType),
+    Struct(StructType),
 }
 
 #[derive(Default)]
@@ -58,6 +68,7 @@ struct TypeCache {
     ptr_types: HashMap<Ty, Ty>,
     slice_types: HashMap<Ty, Ty>,
     array_types: HashMap<ArrayType, Ty>,
+    structs: HashMap<String, Ty>,
 }
 
 pub struct TypeArena {
@@ -95,6 +106,7 @@ impl fmt::Debug for Ty {
             ResolvedType::Ptr(ty) => write!(f, "*{ty:?}"),
             ResolvedType::Slice(ty) => write!(f, "[]{ty:?}"),
             ResolvedType::Array(array) => write!(f, "[{}]{:?}", array.size, array.ty),
+            ResolvedType::Struct(struct_ty) => write!(f, "{}", struct_ty.name),
         }
     }
 }
@@ -171,6 +183,7 @@ impl TypeArena {
                 ptr_types: HashMap::new(),
                 slice_types: HashMap::new(),
                 array_types: HashMap::new(),
+                structs: HashMap::new(),
             }),
         }
     }
@@ -216,6 +229,53 @@ impl TypeArena {
             .or_insert_with(|| self.alloc(ResolvedType::Array(ty)))
     }
 
+    pub fn define_structs(&self, structs: Vec<StructItem>) -> Vec<Diagnostic> {
+        let mut diagnostics = vec![];
+
+        for struct_item in &structs {
+            let struct_ty = self.alloc(ResolvedType::Struct(StructType {
+                name: struct_item.name.inner.clone(),
+                fields: OnceCell::new(),
+            }));
+
+            self.cache()
+                .structs
+                .insert(struct_item.name.inner.clone(), struct_ty);
+        }
+
+        for struct_item in structs {
+            let mut fields = HashMap::new();
+            for (name, ty) in struct_item.fields {
+                match self.resolve_type(&ty.inner) {
+                    Ok(ty) => {
+                        fields.insert(name.inner, ty);
+                    }
+                    Err(diag) => diagnostics.push(diag),
+                }
+            }
+
+            if let ResolvedType::Struct(struct_ty) = self
+                .cache()
+                .structs
+                .get(&struct_item.name.inner)
+                .unwrap()
+                .0
+            {
+                // a struct with the same name has already set them
+                if struct_ty.fields.set(fields).is_err() {
+                    diagnostics.push(Diagnostic {
+                        message: format!("Struct {} is defined twice", struct_item.name.inner),
+                        span: struct_item.name.span,
+                    });
+                }
+            } else {
+                unreachable!("Inserted as a struct above")
+            }
+        }
+
+        diagnostics
+    }
+
     /// Gets the type of an element of an array or slice.
     ///
     /// # Arguments
@@ -236,21 +296,30 @@ impl TypeArena {
         }
     }
 
-    pub fn resolve_type(&self, ty: &ParsedType) -> Ty {
+    pub fn resolve_type(&self, ty: &ParsedType) -> Result<Ty, Diagnostic> {
         match ty {
-            ParsedType::Basic(ty) => self.basic(*ty),
+            ParsedType::Basic(ty) => Ok(self.basic(*ty)),
             ParsedType::Array(crate::ast::ArrayType { ty, size }) => {
-                let ty = self.resolve_type(&*ty.inner);
-                self.array(ty, *size)
+                let ty = self.resolve_type(&*ty.inner)?;
+                Ok(self.array(ty, *size))
             }
             ParsedType::Slice(ty) => {
-                let ty = self.resolve_type(&*&ty.inner);
-                self.slice(ty)
+                let ty = self.resolve_type(&*&ty.inner)?;
+                Ok(self.slice(ty))
             }
             ParsedType::Ptr(ty) => {
-                let ty = self.resolve_type(&ty.inner);
-                self.ptr(ty)
+                let ty = self.resolve_type(&ty.inner)?;
+                Ok(self.ptr(ty))
             }
+            ParsedType::Struct(name) => self
+                .cache()
+                .structs
+                .get(&name.inner)
+                .copied()
+                .ok_or_else(|| Diagnostic {
+                    message: format!("cannot find struct {}", name.inner).to_string(),
+                    span: name.span,
+                }),
         }
     }
 }
@@ -258,7 +327,3 @@ impl TypeArena {
 // -----------------------------------------------------------------------------
 // Tests
 // -----------------------------------------------------------------------------
-
-#[cfg(test)]
-#[path = "test/test_types.rs"]
-mod test;

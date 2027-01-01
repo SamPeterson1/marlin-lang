@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -178,7 +178,8 @@ fn assert_type(expr: &str, ty: &str) {
     let actual = checked.inner.ty;
     let expected = ctx
         .type_arena
-        .resolve_type(&parse(ParsedType::parser(), ty).expect(ty));
+        .resolve_type(&parse(ParsedType::parser(), ty).expect(ty))
+        .expect(ty);
     assert_eq!(actual, expected, "`{expr}` is {:?}, not {ty}", *actual);
 }
 

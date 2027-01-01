@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -17,6 +17,8 @@
 // -----------------------------------------------------------------------------
 // Imports
 // -----------------------------------------------------------------------------
+
+use std::collections::BTreeSet;
 
 use lsp_types::SemanticToken;
 use lsp_types::SemanticTokenType;
@@ -84,6 +86,8 @@ pub fn legend() -> Vec<SemanticTokenType> {
 ///
 /// # Arguments
 /// - `source`: the whole source.
+/// - `arg_uses`: where each use of a function's argument starts.
+/// - `struct_names`: where each name of a struct starts.
 ///
 /// # Returns
 /// The highlighted tokens in order, each positioned relative to the one before it. Invalid tokens are
@@ -91,9 +95,14 @@ pub fn legend() -> Vec<SemanticTokenType> {
 ///
 /// # Examples
 /// ```ignore
-/// highlight("let i32 x;"); // a keyword, a type and a variable
+/// // a keyword, a type and a variable
+/// highlight("let i32 x;", &BTreeSet::new(), &BTreeSet::new());
 /// ```
-pub fn highlight(source: &str) -> Vec<SemanticToken> {
+pub fn highlight(
+    source: &str,
+    arg_uses: &BTreeSet<Position>,
+    struct_names: &BTreeSet<Position>,
+) -> Vec<SemanticToken> {
     let (tokens, _) = lexer::lex(source);
     let mut result = vec![];
     let mut previous = Position { line: 0, char: 0 };
@@ -102,10 +111,16 @@ pub fn highlight(source: &str) -> Vec<SemanticToken> {
         let next = tokens
             .get(i + 1)
             .map(|(token, _)| token);
-        let Some(highlight) = highlight_of(token, next) else {
+        let start = span.start;
+        let highlight = if arg_uses.contains(&start) {
+            Highlight::Parameter
+        } else if struct_names.contains(&start) {
+            Highlight::Type
+        } else if let Some(highlight) = highlight_of(token, next) {
+            highlight
+        } else {
             continue;
         };
-        let start = span.start;
         let delta_line = start.line - previous.line;
         let delta_start = if delta_line == 0 {
             start.char - previous.char
@@ -125,7 +140,7 @@ pub fn highlight(source: &str) -> Vec<SemanticToken> {
     result
 }
 
-/// Finds how to highlight a token.
+/// Finds how to highlight a token that is not a use of an argument or the name of a struct.
 ///
 /// # Arguments
 /// - `token`: the token.
@@ -145,7 +160,8 @@ fn highlight_of(token: &Token, next: Option<&Token>) -> Option<Highlight> {
         | Token::Loop
         | Token::As
         | Token::Result(_)
-        | Token::BoolLiteral(_) => Highlight::Keyword,
+        | Token::BoolLiteral(_)
+        | Token::Struct => Highlight::Keyword,
 
         Token::Void
         | Token::I8
@@ -199,7 +215,8 @@ fn highlight_of(token: &Token, next: Option<&Token>) -> Option<Highlight> {
         | Token::LeftSquare
         | Token::RightSquare
         | Token::LeftParen
-        | Token::RightParen => return None,
+        | Token::RightParen
+        | Token::Dot => return None,
     })
 }
 

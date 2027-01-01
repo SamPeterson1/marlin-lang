@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -24,9 +24,12 @@ use std::cell::RefMut;
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::ast::Literal;
+use ordered_float::NotNan;
+
 use crate::compiler::types::ResolvedType;
 use crate::compiler::types::Ty;
+use crate::lexer::FloatSuffix;
+use crate::lexer::IntSuffix;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -125,9 +128,29 @@ pub struct StoreInstruction {
     pub value: MirRValueId,
 }
 
+#[derive(Clone)]
+pub enum Literal {
+    Struct(StructLiteral),
+    Int(u64, IntSuffix),
+    Float(NotNan<f64>, FloatSuffix),
+    Bool(bool),
+    String(String),
+}
+
+#[derive(Clone)]
+pub struct StructLiteral {
+    pub fields: Vec<(String, MirRValueId)>,
+}
+
 pub struct ConstantInstruction {
     pub literal: Literal,
     pub result: MirRValueId,
+}
+
+pub struct FieldInstruction {
+    pub value: MirLValueId,
+    pub result: MirLValueId,
+    pub field_name: String,
 }
 
 pub struct CallInstruction {
@@ -144,6 +167,7 @@ pub enum Instruction {
     Store(StoreInstruction),
     Deref(DerefInstruction),
     Index(IndexInstruction),
+    Field(FieldInstruction),
     AddressOf(AddressOfInstruction),
     Cast(CastInstruction),
     Call(CallInstruction),
@@ -750,6 +774,22 @@ impl<T> MirBlockBuilder<'_, T> {
                 dest,
             }));
         dest
+    }
+
+    pub fn build_field(
+        &mut self,
+        value: MirLValueId,
+        field_name: String,
+        field_ty: Ty,
+    ) -> MirLValueId {
+        let result = self.ctx.alloc_lvalue(field_ty);
+        self.instructions
+            .push(Instruction::Field(FieldInstruction {
+                value,
+                result,
+                field_name,
+            }));
+        result
     }
 }
 

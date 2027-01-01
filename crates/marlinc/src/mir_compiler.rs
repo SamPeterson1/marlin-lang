@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -36,10 +36,10 @@ use inkwell::values::BasicValueEnum;
 use inkwell::values::FunctionValue;
 use inkwell::values::PointerValue;
 use marlin_frontend::ast::BasicType;
-use marlin_frontend::ast::Literal;
 use marlin_frontend::compiler::mir::BinaryOperator;
 use marlin_frontend::compiler::mir::BlockTerminator;
 use marlin_frontend::compiler::mir::Instruction;
+use marlin_frontend::compiler::mir::Literal;
 use marlin_frontend::compiler::mir::MirBlockId;
 use marlin_frontend::compiler::mir::MirContext;
 use marlin_frontend::compiler::mir::MirFunction;
@@ -48,6 +48,8 @@ use marlin_frontend::compiler::mir::MirRValueId;
 use marlin_frontend::compiler::mir::UnaryOperator;
 use marlin_frontend::compiler::types::ResolvedType;
 use marlin_frontend::compiler::types::Ty;
+
+use crate::struct_fields::ordered_fields;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -194,7 +196,39 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             ResolvedType::Slice(_) => {
                 panic!("a slice has no size, so it can only be used through a pointer")
             }
+            ResolvedType::Struct(struct_ty) => {
+                let fields: Vec<_> = ordered_fields(struct_ty)
+                    .into_iter()
+                    .map(|(_, ty)| self.llvm_type(ty))
+                    .collect();
+                self.context
+                    .struct_type(&fields, false)
+                    .into()
+            }
         }
+    }
+
+    /// Gets the index of a field in the LLVM type of its struct.
+    ///
+    /// # Arguments
+    /// - `ty`: the type of the struct.
+    /// - `field_name`: the field.
+    ///
+    /// # Panics
+    /// If `ty` is not a struct with that field.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::field_index(struct_ty, "b"); // for `struct S { b: u8, a: i64 }`, 1
+    /// ```
+    fn field_index(ty: Ty, field_name: &str) -> u32 {
+        let ResolvedType::Struct(struct_ty) = &*ty else {
+            panic!("{ty:?} is not a struct");
+        };
+        ordered_fields(struct_ty)
+            .iter()
+            .position(|(name, _)| *name == field_name)
+            .expect("checked by the type checker") as u32
     }
 
     /// Gets the address of an lvalue.
@@ -384,6 +418,26 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                         global.set_linkage(Linkage::Private);
                         global.as_pointer_value().into()
                     }
+                    Literal::Struct(struct_literal) => {
+                        let ty = self.mir.rvalue(constant.result).ty;
+                        let mut value = self
+                            .llvm_type(ty)
+                            .into_struct_type()
+                            .get_undef();
+                        for (field_name, field) in &struct_literal.fields {
+                            value = self
+                                .builder
+                                .build_insert_value(
+                                    value,
+                                    self.value(*field),
+                                    Self::field_index(ty, field_name),
+                                    "",
+                                )
+                                .unwrap()
+                                .into_struct_value();
+                        }
+                        value.into()
+                    }
                 };
                 self.rvalues
                     .insert(constant.result, value);
@@ -504,6 +558,21 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 };
                 self.lvalues
                     .insert(index.result, element);
+            }
+
+            Instruction::Field(field) => {
+                let ty = self.mir.lvalue(field.value).ty;
+                let address = self
+                    .builder
+                    .build_struct_gep(
+                        self.llvm_type(ty),
+                        self.address(field.value),
+                        Self::field_index(ty, &field.field_name),
+                        "",
+                    )
+                    .unwrap();
+                self.lvalues
+                    .insert(field.result, address);
             }
         }
     }

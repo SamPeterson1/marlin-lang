@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -78,6 +78,7 @@ fn test_lexer() {
         (vec!["|"], vec![Ok(Token::Bar)]),
         (vec!["<<"], vec![Ok(Token::LeftShift)]),
         (vec![">>"], vec![Ok(Token::RightShift)]),
+        (vec!["."], vec![Ok(Token::Dot)]),
         (vec!["let"], vec![Ok(Token::Let)]),
         (vec!["if"], vec![Ok(Token::If)]),
         (vec!["else"], vec![Ok(Token::Else)]),
@@ -85,6 +86,7 @@ fn test_lexer() {
         (vec!["while"], vec![Ok(Token::While)]),
         (vec!["loop"], vec![Ok(Token::Loop)]),
         (vec!["as"], vec![Ok(Token::As)]),
+        (vec!["struct"], vec![Ok(Token::Struct)]),
         (vec!["result"], vec![Ok(Token::Result(0))]),
         (vec!["result!"], vec![Ok(Token::Result(1))]),
         (vec!["result!!!"], vec![Ok(Token::Result(3))]),
@@ -169,6 +171,14 @@ fn test_lexer() {
         // the nearest f32, not the nearest f64
         (
             vec!["0.1f32"],
+            vec![Ok(Token::FloatLiteral((
+                f64::from(0.1f32).try_into().unwrap(),
+                FloatSuffix::F32,
+            )))],
+        ),
+        // an f32 is the default
+        (
+            vec!["0.1"],
             vec![Ok(Token::FloatLiteral((
                 f64::from(0.1f32).try_into().unwrap(),
                 FloatSuffix::F32,
@@ -436,8 +446,8 @@ fn test_adjacent_tokens() {
 #[test]
 fn test_keyword_in_identifier() {
     let keywords = [
-        "void", "and", "or", "let", "if", "else", "fn", "while", "loop", "as", "result", "i8",
-        "u8", "i32", "u32", "i64", "u64", "f32", "f64", "bool", "true", "false",
+        "void", "and", "or", "let", "if", "else", "fn", "while", "loop", "as", "struct", "result",
+        "i8", "u8", "i32", "u32", "i64", "u64", "f32", "f64", "bool", "true", "false",
     ];
 
     for keyword in keywords {
@@ -461,20 +471,29 @@ fn test_invalid_tokens() {
         // characters that start no token
         ("@#", vec![(error(), 0..1), (error(), 1..2)]),
         ("é", vec![(error(), 0..2)]),
-        // a float needs digits on both sides of its `.`
+        // a float needs digits on both sides of its `.`, or the `.` is a token of its own
         (
             "1.",
-            vec![(Ok(Token::IntLiteral((1, None))), 0..1), (error(), 1..2)],
+            vec![
+                (Ok(Token::IntLiteral((1, None))), 0..1),
+                (Ok(Token::Dot), 1..2),
+            ],
         ),
         (
             ".5",
-            vec![(error(), 0..1), (Ok(Token::IntLiteral((5, None))), 1..2)],
+            vec![
+                (Ok(Token::Dot), 0..1),
+                (Ok(Token::IntLiteral((5, None))), 1..2),
+            ],
         ),
-        ("1.5", vec![(Err(TokenError::MissingSuffix), 0..3)]),
         // too large for an f32, but not for an f64
         (
             "1000000000000000000000000000000000000000.0f32",
             vec![(error(), 0..45)],
+        ),
+        (
+            "1000000000000000000000000000000000000000.0",
+            vec![(error(), 0..42)],
         ),
         // a char literal has exactly one character
         ("''", vec![(error(), 0..1), (error(), 1..2)]),

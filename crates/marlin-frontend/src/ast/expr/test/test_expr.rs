@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -23,6 +23,7 @@ use super::BinaryExpr;
 use super::BinaryOperator;
 use super::CastExpr;
 use super::Expr;
+use super::FieldExpr;
 use super::IndexExpr;
 use super::PrimaryExpr;
 use super::UnaryExpr;
@@ -75,6 +76,7 @@ fn show(expr: &Expr) -> String {
         Expr::Deref(expr) => format!("(Deref {})", show(expr)),
         Expr::AddressOf(expr) => format!("(AddressOf {})", show(expr)),
         Expr::Index(node) => format!("(Index {} {})", show(&node.base), show(&node.index)),
+        Expr::Field(node) => format!("(Field {} {})", show(&node.expr), node.field_name.inner),
         // without the type, which has no effect on the grouping
         Expr::Cast(node) => format!("(As {})", show(&node.expr)),
         Expr::Primary(node) => match &node.inner {
@@ -113,6 +115,10 @@ fn test_expr_nodes() {
     let operand = boxed_var("a", 2).inner;
     let cast = CastExpr { expr: boxed_var("a", 1), cast_ty: ty(BasicType::I64, 6, 8) };
     let index = IndexExpr { base: boxed_var("a", 1), index: boxed_var("b", 3) };
+    let field = FieldExpr {
+        expr: boxed_var("a", 1),
+        field_name: at("b".to_string(), 3, 3),
+    };
 
     let cases = [
         ("a = b", Expr::Assignment(at(assignment, 1, 5))),
@@ -122,6 +128,7 @@ fn test_expr_nodes() {
         ("&a", Expr::AddressOf(at(operand, 1, 2))),
         ("a as i64", Expr::Cast(at(cast, 1, 8))),
         ("a[b]", Expr::Index(at(index, 1, 4))),
+        ("a.b", Expr::Field(at(field, 1, 3))),
     ];
 
     for (source, expected) in cases {
@@ -147,6 +154,9 @@ fn test_expr_precedence() {
             "(Assign (Or (And (BitwiseOr (BitwiseXor (BitwiseAnd (Equal (Less (LeftShift (Plus \
              (Times (As (Negative a)) b) c) d) e) f) g) h) i) j) k) l)",
         ),
+        // a field access binds as tightly as an index
+        ("*a.b", "(Deref (Field a b))"),
+        ("a.b as i64 * c.d", "(Times (As (Field a b)) (Field c d))"),
     ]);
 }
 
@@ -173,12 +183,27 @@ fn test_expr_associativity() {
             "(Deref (AddressOf (Not (Negative (BitwiseNot a)))))",
         ),
         ("a as i64 as u8", "(As (As a))"),
-        // a `*` or `[` after the type is not part of it
+        // a `*`, `[` or `.` after the type is not part of it
         ("a as i64 * b", "(Times (As a) b)"),
         ("a as *i64[b]", "(Index (As a) b)"),
         ("a * b as *i64[c]", "(Times a (Index (As b) c))"),
+        ("a as S.b", "(Field (As a) b)"),
         ("a[b][c]", "(Index (Index a b) c)"),
+        ("a.b.c", "(Field (Field a b) c)"),
+        ("a.b[c].d", "(Field (Index (Field a b) c) d)"),
     ]);
+}
+
+/// The `{` of a body is not mistaken for the start of a struct literal.
+#[test]
+fn test_struct_literal_condition() {
+    for source in ["while a {}", "while a.b {}", "while S.{} {}"] {
+        let expr = parse(Expr::parser(statement()), source).expect(source);
+        let Expr::Primary(primary) = expr else {
+            panic!("{source}: {expr:?}")
+        };
+        assert!(matches!(primary.inner, PrimaryExpr::Loop(_)), "{source}");
+    }
 }
 
 #[test]
@@ -200,6 +225,7 @@ fn test_expr_errors() {
             at(Token::Semicolon, 4, 4),
             token(Token::RightSquare),
         ),
+        ("a.;", at(Token::Semicolon, 3, 3), label("identifier")),
     ];
 
     for (source, found, expected) in cases {

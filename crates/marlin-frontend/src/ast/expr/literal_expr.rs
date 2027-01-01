@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -28,11 +28,15 @@ use rand::rngs::StdRng;
 #[cfg(test)]
 use rand::seq::IndexedRandom;
 #[cfg(test)]
+use rand::seq::IteratorRandom;
+#[cfg(test)]
 use strum::EnumDiscriminants;
 #[cfg(test)]
 use strum::VariantArray;
 
+use crate::ast::Expr;
 use crate::ast::TokenIter;
+use crate::ast::expr::struct_literal::StructLiteral;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::lexer::FloatSuffix;
@@ -45,10 +49,11 @@ use crate::lexer::Token;
 // -----------------------------------------------------------------------------
 
 /// A literal value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(EnumDiscriminants))]
 #[cfg_attr(test, strum_discriminants(name(LiteralKind), derive(VariantArray)))]
 pub enum Literal {
+    Struct(SimpleSpanned<StructLiteral, Position>),
     Int(u64, IntSuffix),
     Float(NotNan<f64>, FloatSuffix),
     Bool(bool),
@@ -73,19 +78,22 @@ pub struct LiteralExpr {
 impl LiteralExpr {
     /// Parses a literal.
     ///
-    /// An integer literal needs a suffix here, which gives its type.
+    /// An integer literal without a suffix is an i32.
     ///
     /// LiteralExpr = IntLiteral | FloatLiteral | BoolLiteral | StringLiteral ;
-    pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
-        select! {
-            Token::IntLiteral((value, Some(suffix))) => Literal::Int(value, suffix),
-            Token::FloatLiteral((value, suffix)) => Literal::Float(value, suffix),
-            Token::BoolLiteral(value) => Literal::Bool(value),
-            Token::StringLiteral(value) => Literal::String(value),
-        }
-        .spanned()
-        .map(|value| Self { value })
-        .labelled("literal")
+    pub fn parser<'src, I: TokenIter<'src>>(expr: parser!(Expr)) -> parser!(Self) {
+        StructLiteral::parser(expr)
+            .spanned()
+            .map(Literal::Struct)
+            .or(select! {
+                Token::IntLiteral((value, suffix)) => Literal::Int(value, suffix.unwrap_or(IntSuffix::I32)),
+                Token::FloatLiteral((value, suffix)) => Literal::Float(value, suffix),
+                Token::BoolLiteral(value) => Literal::Bool(value),
+                Token::StringLiteral(value) => Literal::String(value),
+            })
+            .spanned()
+            .map(|value| Self { value })
+            .labelled("literal")
     }
 }
 
@@ -98,11 +106,14 @@ impl Literal {
     ///
     /// # Arguments
     /// - `rng`: the source of randomness.
-    pub fn random(rng: &mut StdRng) -> Self {
+    pub fn random(rng: &mut StdRng, depth: u32) -> Self {
         match LiteralKind::VARIANTS
+            .iter()
+            .filter(|kind| depth > 0 || **kind != LiteralKind::Struct)
             .choose(rng)
             .unwrap()
         {
+            LiteralKind::Struct => Self::Struct(zero_spanned(StructLiteral::random(rng, depth))),
             LiteralKind::Int => Self::Int(rng.random(), *IntSuffix::VARIANTS.choose(rng).unwrap()),
             LiteralKind::Float => Self::Float(
                 NotNan::new(rng.random()).unwrap(),
@@ -125,6 +136,10 @@ impl Literal {
     /// - `tokens`: the list to append to.
     pub fn into_tokens(self, tokens: &mut Vec<Token>) {
         tokens.push(match self {
+            Self::Struct(value) => {
+                value.inner.into_tokens(tokens);
+                return;
+            }
             Self::Int(value, suffix) => Token::IntLiteral((value, Some(suffix))),
             Self::Float(value, suffix) => Token::FloatLiteral((value, suffix)),
             Self::Bool(value) => Token::BoolLiteral(value),
@@ -139,8 +154,8 @@ impl LiteralExpr {
     ///
     /// # Arguments
     /// - `rng`: the source of randomness.
-    pub fn random(rng: &mut StdRng) -> Self {
-        Self { value: zero_spanned(Literal::random(rng)) }
+    pub fn random(rng: &mut StdRng, depth: u32) -> Self {
+        Self { value: zero_spanned(Literal::random(rng, depth)) }
     }
 
     /// Appends the tokens of the literal.

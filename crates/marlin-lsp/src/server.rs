@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -18,6 +18,7 @@
 // Imports
 // -----------------------------------------------------------------------------
 
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::error::Error;
 
@@ -48,10 +49,14 @@ use lsp_types::notification::Notification as _;
 use lsp_types::notification::PublishDiagnostics;
 use lsp_types::request::Request as _;
 use lsp_types::request::SemanticTokensFullRequest;
+use marlin_frontend::ast::Program;
 use marlin_frontend::compiler::CompilerContext;
+use marlin_frontend::hir::HirResolver;
 
+use crate::arg_uses::arg_uses;
 use crate::diagnostics;
 use crate::semantic_tokens;
+use crate::struct_names::struct_names;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -203,11 +208,28 @@ impl Server {
     /// # Returns
     /// The document's diagnostics, to send to the editor.
     fn update(&mut self, uri: Uri, version: i32, source: &str) -> Notification {
-        self.documents
-            .insert(uri.clone(), semantic_tokens::highlight(source));
+        let (program, mut diagnostics) = Program::parse(source);
+        let struct_names = struct_names(&program);
+        let arg_uses = match HirResolver::resolve(program, self.ctx) {
+            Ok(hir) => arg_uses(&hir),
+            // there is no HIR to find them in
+            Err(errors) => {
+                diagnostics.extend(errors);
+                BTreeSet::new()
+            }
+        };
+
+        self.documents.insert(
+            uri.clone(),
+            semantic_tokens::highlight(source, &arg_uses, &struct_names),
+        );
+        let diagnostics = diagnostics
+            .into_iter()
+            .map(diagnostics::to_lsp)
+            .collect();
         publish(PublishDiagnosticsParams::new(
             uri,
-            diagnostics::diagnose(source, self.ctx),
+            diagnostics,
             Some(version),
         ))
     }

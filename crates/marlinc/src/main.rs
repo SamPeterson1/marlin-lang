@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -16,6 +16,7 @@
 
 mod mir_compiler;
 //mod codegen;
+mod struct_fields;
 mod vx_asm;
 //mod diagnostic;
 mod vx_compiler;

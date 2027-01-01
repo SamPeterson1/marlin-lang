@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -176,6 +176,7 @@ fn collect_lvalue(lvalue: &LValue, names: &mut Vec<Resolved>) {
             collect_lvalue(&index.base, names);
             collect_rvalue(&index.index, names);
         }
+        LValueKind::Field(field) => collect_lvalue(&field.expr, names),
         LValueKind::Assign(assignment) => {
             collect_lvalue(&assignment.assignee, names);
             collect_rvalue(&assignment.expr, names);
@@ -386,6 +387,12 @@ fn test_undefined_call() {
 #[should_panic(expected = "Function f is defined twice")]
 fn test_duplicate_function() {
     assert_resolves("fn f() -> i64 {} fn f() -> i64 {}");
+}
+
+#[test]
+#[should_panic(expected = "Struct S is defined twice")]
+fn test_duplicate_struct() {
+    assert_resolves("struct S { a: i64 } struct S { b: i64 }");
 }
 
 /// The built-in `putchar` counts as already defined.
