@@ -157,6 +157,25 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             None,
         );
 
+        let malloc = module.add_function(
+            "malloc",
+            context
+                .ptr_type(AddressSpace::default())
+                .fn_type(&[context.i64_type().into()], false),
+            None,
+        );
+
+        let free = module.add_function(
+            "free",
+            context.void_type().fn_type(
+                &[context
+                    .ptr_type(AddressSpace::default())
+                    .into()],
+                false,
+            ),
+            None,
+        );
+
         let mut compiler = Self {
             mir,
             context,
@@ -169,6 +188,8 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
                 ("read".to_string(), read),
                 ("write".to_string(), write),
                 ("close".to_string(), close),
+                ("malloc".to_string(), malloc),
+                ("free".to_string(), free),
             ]),
             lvalues: HashMap::new(),
             rvalues: HashMap::new(),

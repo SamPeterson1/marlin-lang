@@ -366,6 +366,24 @@ impl<'ctx> HirResolver<'ctx> {
             },
         );
 
+        self.fn_types.insert(
+            "malloc".to_string(),
+            FnType {
+                arg_types: vec![MaybeTy::Known(types.basic(BasicType::I64))],
+                ret_ty: MaybeTy::Known(types.ptr(types.slice(types.basic(BasicType::U8)))),
+            },
+        );
+
+        self.fn_types.insert(
+            "free".to_string(),
+            FnType {
+                arg_types: vec![MaybeTy::Known(
+                    types.ptr(types.slice(types.basic(BasicType::U8))),
+                )],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::Void)),
+            },
+        );
+
         let (struct_items, other_items) = Self::take_structs(program);
         self.diagnostics.extend(
             self.ctx
