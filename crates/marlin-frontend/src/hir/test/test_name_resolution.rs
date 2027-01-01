@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -387,6 +387,12 @@ fn test_undefined_call() {
 #[should_panic(expected = "Function f is defined twice")]
 fn test_duplicate_function() {
     assert_resolves("fn f() -> i64 {} fn f() -> i64 {}");
+}
+
+#[test]
+#[should_panic(expected = "Struct S is defined twice")]
+fn test_duplicate_struct() {
+    assert_resolves("struct S { a: i64 } struct S { b: i64 }");
 }
 
 /// The built-in `putchar` counts as already defined.

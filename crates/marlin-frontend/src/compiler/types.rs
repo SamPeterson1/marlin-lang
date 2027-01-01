@@ -25,7 +25,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
 use std::hash::Hasher;
-use std::iter::Once;
 use std::ops::Deref;
 
 use typed_arena::Arena;
@@ -262,7 +261,13 @@ impl TypeArena {
                 .unwrap()
                 .0
             {
-                struct_ty.fields.set(fields);
+                // a struct with the same name has already set them
+                if struct_ty.fields.set(fields).is_err() {
+                    diagnostics.push(Diagnostic {
+                        message: format!("Struct {} is defined twice", struct_item.name.inner),
+                        span: struct_item.name.span,
+                    });
+                }
             } else {
                 unreachable!("Inserted as a struct above")
             }

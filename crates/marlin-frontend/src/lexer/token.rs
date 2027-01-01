@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -20,7 +20,6 @@
 
 use std::fmt;
 use std::fmt::Display;
-use std::fmt::write;
 
 #[cfg(test)]
 use chumsky::span::SimpleSpan;

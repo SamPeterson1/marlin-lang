@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -47,7 +47,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Debug;
 
-use chumsky::primitive::todo;
 use chumsky::span::SimpleSpan;
 use chumsky::span::SimpleSpanned;
 use chumsky::span::Spanned;
@@ -112,9 +111,9 @@ pub struct HirResolver<'ctx> {
 
 /// The type of a function.
 #[derive(Debug, Clone)]
-pub struct FnType {
-    pub arg_types: Vec<MaybeTy>,
-    pub ret_ty: MaybeTy,
+struct FnType {
+    arg_types: Vec<MaybeTy>,
+    ret_ty: MaybeTy,
 }
 
 /// The variables declared in one block, or the arguments of a function.

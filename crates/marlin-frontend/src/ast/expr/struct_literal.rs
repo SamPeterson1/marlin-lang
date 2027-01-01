@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -20,27 +20,17 @@
 
 use chumsky::prelude::*;
 use chumsky::span::SimpleSpanned;
-use ordered_float::NotNan;
 #[cfg(test)]
 use rand::RngExt;
 #[cfg(test)]
 use rand::rngs::StdRng;
-#[cfg(test)]
-use rand::seq::IndexedRandom;
-#[cfg(test)]
-use strum::EnumDiscriminants;
-#[cfg(test)]
-use strum::VariantArray;
 
 use crate::ast::Expr;
-use crate::ast::ParsedType;
 use crate::ast::TokenIter;
 #[cfg(test)]
 use crate::ast::test_utils::rand_identifier;
 #[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
-use crate::lexer::FloatSuffix;
-use crate::lexer::IntSuffix;
 use crate::lexer::Position;
 use crate::lexer::Token;
 
