@@ -33,7 +33,7 @@ u32    u64     void  while
 
 ## Integer literals
 
-An integer literal is a number and the [type](types.md#basic-types) that it has, with nothing between them, such as `42i32`.
+An integer literal is a number, such as `42`. It can end in the [type](types.md#basic-types) that it has, with nothing between them, such as `42i64`.
 
 The number is one of:
 
@@ -41,16 +41,16 @@ The number is one of:
 - `0x` and one or more hexadecimal digits, such as `0x58020400` or `0xFF`
 - `0b` and one or more binary digits, such as `0b1101`
 
-The type is `i8`, `u8`, `i32`, `u32`, `i64` or `u64`, and it is required: `0xFFu8` is a `u8`, and `0xFF` alone is an error.
-Only the size in an array type is written without one, as in `[3]i32`.
+The type is `i8`, `u8`, `i32`, `u32`, `i64` or `u64`, and is `i32` if it is left out: `0xFFu8` is a `u8`, and `0xFF` is an `i32`.
+The size in an array type can't have one, as in `[3]i32`.
 
-Leading zeros are allowed and have no effect, so `007i32` is the same as `7i32`. A literal that does not fit in its type
+Leading zeros are allowed and have no effect, so `007` is the same as `7`. A literal that does not fit in its type
 is an error.
 
 ## Floating-point literals
 
-A floating-point literal is decimal digits with a `.` between them and its type, `f32` or `f64`, such as `0.5f32` or
-`100.0f64`. The type is required, and so are digits on both sides of the `.`. There is no exponent notation. The value is
+A floating-point literal is decimal digits with a `.` between them, such as `0.5`. It can end in its type, `f32` or `f64`,
+such as `100.0f64`, and is an `f32` if it doesn't. Digits are required on both sides of the `.`. There is no exponent notation. The value is
 the nearest one that the type has, and it is an error if the number is too large for its type.
 
 ## Boolean literals

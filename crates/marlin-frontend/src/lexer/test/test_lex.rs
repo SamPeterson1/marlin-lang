@@ -46,7 +46,7 @@ fn test_lex_empty() {
 
 #[test]
 fn test_lex_invalid() {
-    let (tokens, diagnostics) = lex::lex("a ? 1.5 b");
+    let (tokens, diagnostics) = lex::lex("a ? '' b");
 
     let tokens: Vec<_> = tokens
         .iter()
@@ -62,7 +62,8 @@ fn test_lex_invalid() {
         diagnostics,
         [
             "1:3: invalid token",
-            "1:5: float literal without a type, such as `1.5f64`"
+            "1:5: invalid token",
+            "1:6: invalid token"
         ]
     );
 }

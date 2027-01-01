@@ -176,6 +176,7 @@ fn collect_lvalue(lvalue: &LValue, names: &mut Vec<Resolved>) {
             collect_lvalue(&index.base, names);
             collect_rvalue(&index.index, names);
         }
+        LValueKind::Field(field) => collect_lvalue(&field.expr, names),
         LValueKind::Assign(assignment) => {
             collect_lvalue(&assignment.assignee, names);
             collect_rvalue(&assignment.expr, names);

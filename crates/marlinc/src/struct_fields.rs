@@ -3,7 +3,7 @@
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
-// Tests for the type arena.
+// The order of a struct's fields in memory, for both backends.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -18,9 +18,8 @@
 // Imports
 // -----------------------------------------------------------------------------
 
-use super::TypeArena;
-use crate::ast::ParsedType;
-use crate::ast::test_utils::parse;
+use marlin_frontend::compiler::types::StructType;
+use marlin_frontend::compiler::types::Ty;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -34,41 +33,32 @@ use crate::ast::test_utils::parse;
 // Impls
 // -----------------------------------------------------------------------------
 
-/// A type has the same id wherever it is written, and a different id from every other type.
-#[test]
-fn test_type_ids() {
-    let sources = [
-        "i64",
-        "u8",
-        "*i64",
-        "*u8",
-        "**i64",
-        "[]i64",
-        "[]u8",
-        "[2]i64",
-        "[3]i64",
-        "[2]u8",
-        "[2][3]i64",
-        "[3][2]i64",
-        "*[3]i64",
-        "[3]*i64",
-        "[][3]i64",
-        "[3][]i64",
-    ];
-    let types = TypeArena::new();
-    let resolve = |source| types.resolve_type(&parse(ParsedType::parser(), source).expect(source));
-    let ids = sources.map(&resolve);
-
-    for (source, id) in sources.into_iter().zip(ids) {
-        assert_eq!(resolve(source), id, "{source}");
-        assert_eq!(
-            ids.iter()
-                .filter(|other| **other == id)
-                .count(),
-            1,
-            "{source}"
-        );
-    }
+/// Lists the fields of a struct in the order that they have in memory. They are sorted by name, because the
+/// type does not keep the order of the definition, and the same program must always give the same output.
+///
+/// # Arguments
+/// - `struct_ty`: the struct.
+///
+/// # Returns
+/// The name and type of each field.
+///
+/// # Panics
+/// If the struct's fields have not been resolved.
+///
+/// # Examples
+/// ```ignore
+/// ordered_fields(struct_ty); // for `struct S { b: u8, a: i64 }`, `a` and then `b`
+/// ```
+pub fn ordered_fields(struct_ty: &StructType) -> Vec<(&str, Ty)> {
+    let mut fields: Vec<_> = struct_ty
+        .fields
+        .get()
+        .expect("the resolver defines every struct")
+        .iter()
+        .map(|(name, ty)| (name.as_str(), *ty))
+        .collect();
+    fields.sort_by_key(|(name, _)| *name);
+    fields
 }
 
 // -----------------------------------------------------------------------------

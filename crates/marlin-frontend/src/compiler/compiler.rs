@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -24,7 +24,6 @@ use chumsky::span::SimpleSpanned;
 
 use crate::ast::BasicType;
 use crate::ast::BinaryOperator;
-use crate::ast::Literal;
 use crate::ast::UnaryOperator;
 use crate::compiler::CompilerContext;
 use crate::compiler::mir;
@@ -37,12 +36,14 @@ use crate::compiler::mir::MirFunctionBuilder;
 use crate::compiler::mir::MirLValueId;
 use crate::compiler::mir::MirRValueId;
 use crate::compiler::types::Ty;
+use crate::hir;
 use crate::hir::AssignmentExpr;
 use crate::hir::BinaryExpr;
 use crate::hir::BlockExpr;
 use crate::hir::CallExpr;
 use crate::hir::CastExpr;
 use crate::hir::DeclarationStatement;
+use crate::hir::FieldExpr;
 use crate::hir::FnItem;
 use crate::hir::IfExpr;
 use crate::hir::IndexExpr;
@@ -296,7 +297,19 @@ impl<'ctx> FnCompiler<'ctx> {
             }
             LValueKind::Index(index) => self.compile_index(builder, index, lvalue.ty),
             LValueKind::Assign(assignment) => self.compile_assignment(builder, assignment),
+            LValueKind::Field(field) => self.compile_field(builder, field, lvalue.ty),
         }
+    }
+
+    fn compile_field(
+        &mut self,
+        builder: BlockBuilder<'ctx>,
+        field: &FieldExpr,
+        ty: Ty,
+    ) -> (BlockBuilder<'ctx>, MirLValueId) {
+        let (mut builder, value) = self.compile_lvalue(builder, &field.expr.inner);
+        let result = builder.build_field(value, field.field_name.inner.clone(), ty);
+        (builder, result)
     }
 
     /// Lowers an rvalue.
@@ -321,11 +334,7 @@ impl<'ctx> FnCompiler<'ctx> {
                 let result = builder.build_address_of(lvalue, ty);
                 (builder, result)
             }
-            RValueKind::Literal(literal) => {
-                let mut builder = builder;
-                let result = builder.build_constant(literal.inner.clone(), ty);
-                (builder, result)
-            }
+            RValueKind::Literal(literal) => self.compile_literal(builder, literal, rvalue.ty),
             RValueKind::Binary(binary) => self.compile_binary(builder, binary, ty),
             RValueKind::Unary(unary) => self.compile_unary(builder, unary),
             RValueKind::Cast(cast) => self.compile_cast(builder, cast),
@@ -334,6 +343,34 @@ impl<'ctx> FnCompiler<'ctx> {
             RValueKind::If(if_expr) => self.compile_if(builder, if_expr, ty),
             RValueKind::Loop(loop_expr) => self.compile_loop(builder, loop_expr, ty),
         }
+    }
+
+    fn compile_literal(
+        &mut self,
+        mut builder: BlockBuilder<'ctx>,
+        literal: &hir::Literal,
+        ty: Ty,
+    ) -> (BlockBuilder<'ctx>, MirRValueId) {
+        let value = match literal {
+            hir::Literal::Bool(b) => mir::Literal::Bool(*b),
+            hir::Literal::Float(f, suffix) => mir::Literal::Float(*f, *suffix),
+            hir::Literal::Int(i, suffix) => mir::Literal::Int(*i, *suffix),
+            hir::Literal::String(s) => mir::Literal::String(s.clone()),
+            hir::Literal::Struct(struct_literal) => {
+                let mut fields = vec![];
+                for (field_name, rvalue) in &struct_literal.fields {
+                    let (b, rvalue) = self.compile_rvalue(builder, &rvalue);
+                    builder = b;
+                    fields.push((field_name.inner.clone(), rvalue));
+                }
+
+                mir::Literal::Struct(mir::StructLiteral { fields })
+            }
+        };
+
+        let literal = builder.build_constant(value, ty);
+
+        (builder, literal)
     }
 
     /// Lowers a binary expression.
@@ -376,7 +413,7 @@ impl<'ctx> FnCompiler<'ctx> {
             BinaryOperator::And => builder.build_unary(left, mir::UnaryOperator::Not),
             BinaryOperator::Or => left,
             _ => builder.build_constant(
-                Literal::Bool(false),
+                mir::Literal::Bool(false),
                 self.ctx
                     .type_arena
                     .basic(BasicType::Boolean),

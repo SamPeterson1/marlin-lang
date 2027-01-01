@@ -1,0 +1,274 @@
+struct Vec2 {
+    x: f32,
+    y: f32
+}
+
+struct Body {
+    name: *[]u8,
+    position: Vec2,
+    velocity: Vec2,
+    bounces: i32
+}
+
+struct Matrix {
+    cells: [2][2]i32
+}
+
+struct TreeNode {
+    key: i32,
+    children: [2]*TreeNode
+}
+
+struct Tree {
+    nodes: [16]TreeNode,
+    used: i32,
+    root: *TreeNode
+}
+
+struct Employee {
+    name: *[]u8,
+    salary: i32,
+    team: *Team
+}
+
+struct Team {
+    name: *[]u8,
+    lead: *Employee,
+    members: [3]*Employee
+}
+
+fn print(str: *[]u8) -> void {
+    let i32 i = 0;
+    while (*str)[i] != '\0' {
+        putchar((*str)[i]);
+        i = i + 1;
+    };
+}
+
+fn print_int(n: i32) -> void {
+    if n < 0 {
+        putchar('-');
+        print_int(-n);
+    } else {
+        if n > 9 {
+            print_int(n / 10);
+        };
+        putchar((n % 10 + '0' as i32) as u8);
+    };
+}
+
+fn print_tenths(n: f32) -> void {
+    let i32 tenths = (n * 10.0) as i32;
+    if tenths < 0 {
+        putchar('-');
+        tenths = -tenths;
+    };
+    print_int(tenths / 10);
+    putchar('.');
+    print_int(tenths % 10);
+}
+
+fn print_vec(v: Vec2) -> void {
+    putchar('(');
+    print_tenths(v.x);
+    print(", " as *[]u8);
+    print_tenths(v.y);
+    putchar(')');
+}
+
+fn add(a: Vec2, b: Vec2) -> Vec2 {
+    result Vec2.{ x: a.x + b.x, y: a.y + b.y };
+}
+
+fn step(body: *Body) -> void {
+    (*body).position = add((*body).position, (*body).velocity);
+    if (*body).position.y < 0.0 {
+        (*body).position.y = -(*body).position.y;
+        (*body).velocity.y = -(*body).velocity.y;
+        (*body).bounces = (*body).bounces + 1;
+    };
+    (*body).velocity.y = (*body).velocity.y - 1.0;
+}
+
+fn print_body(body: Body) -> void {
+    print("  " as *[]u8);
+    print(body.name);
+    print(" is at " as *[]u8);
+    print_vec(body.position);
+    print(" after " as *[]u8);
+    print_int(body.bounces);
+    print(" bounces\n" as *[]u8);
+}
+
+fn nested_structs() -> void {
+    print("nested structs, in an array\n" as *[]u8);
+    let [2]Body bodies;
+    bodies[0] = Body.{
+        name: "ball" as *[]u8,
+        position: Vec2.{ x: 0.0, y: 5.0 },
+        velocity: Vec2.{ x: 1.5, y: 0.0 },
+        bounces: 0
+    };
+    bodies[1] = bodies[0];
+    bodies[1].name = "copy" as *[]u8;
+    bodies[1].velocity.x = -0.5;
+
+    let i32 i = 0;
+    while i < 12 {
+        step(&bodies[i % 2]);
+        i = i + 1;
+    };
+    print_body(bodies[0]);
+    print_body(bodies[1]);
+}
+
+fn multiply(a: Matrix, b: Matrix) -> Matrix {
+    let Matrix product;
+    let i32 row = 0;
+    while row < 2 {
+        let i32 column = 0;
+        while column < 2 {
+            product.cells[row][column] = a.cells[row][0] * b.cells[0][column]
+                + a.cells[row][1] * b.cells[1][column];
+            column = column + 1;
+        };
+        row = row + 1;
+    };
+    result product;
+}
+
+fn fibonacci(n: i32) -> i32 {
+    let Matrix base;
+    base.cells[0][0] = base.cells[0][1] = base.cells[1][0] = 1;
+    base.cells[1][1] = 0;
+
+    let Matrix power;
+    power.cells[0][0] = power.cells[1][1] = 1;
+    power.cells[0][1] = power.cells[1][0] = 0;
+
+    while n > 0 {
+        if n % 2 == 1 {
+            power = multiply(power, base);
+        };
+        base = multiply(base, base);
+        n = n / 2;
+    };
+    result power.cells[0][1];
+}
+
+fn matrices() -> void {
+    print("a 2D array in a struct, passed and returned by value\n" as *[]u8);
+    print("  fibonacci number 40: " as *[]u8);
+    print_int(fibonacci(40));
+    putchar('\n');
+}
+
+fn is_null(node: *TreeNode) -> bool {
+    result node as i64 == 0i64;
+}
+
+fn insert(tree: *Tree, key: i32) -> void {
+    let **TreeNode slot = &(*tree).root;
+    while !is_null(*slot) {
+        let *TreeNode node = *slot;
+        slot = &(*node).children[if key < (*node).key {
+            result 0;
+        } else {
+            result 1;
+        }];
+    };
+
+    let *TreeNode new = &(*tree).nodes[(*tree).used];
+    (*tree).used = (*tree).used + 1;
+    (*new).key = key;
+    (*new).children[0] = (*new).children[1] = 0 as *TreeNode;
+    *slot = new;
+}
+
+fn print_tree(node: *TreeNode) -> void {
+    if !is_null(node) {
+        print_tree((*node).children[0]);
+        putchar(' ');
+        print_int((*node).key);
+        print_tree((*node).children[1]);
+    };
+}
+
+fn height(node: *TreeNode) -> i32 {
+    result if is_null(node) {
+        result 0;
+    } else {
+        let i32 left = height((*node).children[0]);
+        let i32 right = height((*node).children[1]);
+        result 1 + if left > right {
+            result left;
+        } else {
+            result right;
+        };
+    };
+}
+
+fn trees() -> void {
+    print("a struct that points to itself, and a pointer to a pointer\n" as *[]u8);
+    let Tree tree;
+    tree.used = 0;
+    tree.root = 0 as *TreeNode;
+
+    let i32 key = 7;
+    while tree.used < 10 {
+        insert(&tree, key);
+        key = key * 2 % 11;
+    };
+    print("  sorted:" as *[]u8);
+    print_tree(tree.root);
+    print("\n  height: " as *[]u8);
+    print_int(height(tree.root));
+    putchar('\n');
+}
+
+fn payroll(team: Team) -> i32 {
+    let i32 total = 0;
+    let i32 i = 0;
+    while i < 3 {
+        total = total + (*team.members[i]).salary;
+        i = i + 1;
+    };
+    result total;
+}
+
+fn teams() -> void {
+    print("two structs that point to each other\n" as *[]u8);
+    let Team team;
+    let Employee ada = Employee.{ name: "Ada" as *[]u8, salary: 120, team: &team };
+    let Employee bob = Employee.{ name: "Bob" as *[]u8, salary: 90, team: &team };
+    let Employee cat = Employee.{ name: "Cat" as *[]u8, salary: 100, team: &team };
+    team.name = "compilers" as *[]u8;
+    team.lead = &ada;
+    team.members[0] = &ada;
+    team.members[1] = &bob;
+    team.members[2] = &cat;
+
+    print("  " as *[]u8);
+    print((*(*bob.team).lead).name);
+    print(" leads " as *[]u8);
+    print((*bob.team).name);
+    print(", which costs " as *[]u8);
+    print_int(payroll(team));
+
+    (if bob.salary < cat.salary {
+        result bob;
+    } else {
+        result cat;
+    }).salary = 110;
+    print("\n  after a raise for the lowest paid: " as *[]u8);
+    print_int(payroll(team));
+    putchar('\n');
+}
+
+fn main() -> i32 {
+    nested_structs();
+    matrices();
+    trees();
+    teams();
+    result 0;
+}

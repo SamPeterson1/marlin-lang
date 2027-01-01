@@ -47,6 +47,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Debug;
 
+use chumsky::primitive::todo;
 use chumsky::span::SimpleSpan;
 use chumsky::span::SimpleSpanned;
 use chumsky::span::Spanned;
@@ -55,7 +56,6 @@ use crate::ast;
 use crate::ast::BasicType;
 use crate::ast::BinaryOperator;
 use crate::ast::Expr;
-use crate::ast::Literal;
 use crate::ast::PrimaryExpr;
 use crate::ast::ProgramItem;
 use crate::ast::UnaryOperator;
@@ -113,8 +113,8 @@ pub struct HirResolver<'ctx> {
 /// The type of a function.
 #[derive(Debug, Clone)]
 pub struct FnType {
-    pub arg_types: Vec<Ty>,
-    pub ret_ty: Ty,
+    pub arg_types: Vec<MaybeTy>,
+    pub ret_ty: MaybeTy,
 }
 
 /// The variables declared in one block, or the arguments of a function.
@@ -123,7 +123,7 @@ struct Scope<'prev> {
     /// but will not produce `variable not found` errors
     poisoned: bool,
     /// Each variable's id and type, by name.
-    vars: HashMap<String, (VarId, Option<Ty>)>,
+    vars: HashMap<String, (VarId, Option<MaybeTy>)>,
     /// The scope around this one. None for a function's arguments.
     parent: Option<&'prev Scope<'prev>>,
 }
@@ -217,6 +217,42 @@ impl<'ctx> HirResolver<'ctx> {
         }
     }
 
+    fn maybe_ty(&mut self, ty: Result<Ty, Diagnostic>) -> MaybeTy {
+        match ty {
+            Ok(ty) => MaybeTy::Known(ty),
+            Err(diag) => {
+                self.diagnostics.push(diag);
+                MaybeTy::Unknown
+            }
+        }
+    }
+
+    /// Splits a program into its structs and its functions, each in source order.
+    ///
+    /// # Arguments
+    /// - `program`: the program. Items in it that didn't parse are dropped.
+    ///
+    /// # Returns
+    /// The structs, then the functions.
+    fn take_structs(
+        program: ast::Program,
+    ) -> (
+        Vec<ast::StructItem>,
+        Vec<SimpleSpanned<ast::ProgramItem, Position>>,
+    ) {
+        let mut structs = vec![];
+        let mut others = vec![];
+        for item in program.items {
+            match item {
+                Spanned { inner: ProgramItem::Struct(struct_item), span: _ } => {
+                    structs.push(struct_item.inner)
+                }
+                item => others.push(item),
+            }
+        }
+        (structs, others)
+    }
+
     /// Reports an error.
     ///
     /// # Arguments
@@ -240,24 +276,34 @@ impl<'ctx> HirResolver<'ctx> {
         self.fn_types.insert(
             "putchar".to_string(),
             FnType {
-                arg_types: vec![types.basic(BasicType::U8)],
-                ret_ty: types.basic(BasicType::Void),
+                arg_types: vec![MaybeTy::Known(types.basic(BasicType::U8))],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::Void)),
             },
         );
         self.fn_types.insert(
             "getchar".to_string(),
-            FnType { arg_types: vec![], ret_ty: types.basic(BasicType::I32) },
+            FnType {
+                arg_types: vec![],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::I32)),
+            },
         );
 
-        for item in &program.items {
+        let (struct_items, other_items) = Self::take_structs(program);
+        self.diagnostics.extend(
+            self.ctx
+                .type_arena
+                .define_structs(struct_items),
+        );
+
+        for item in &other_items {
             match &item.inner {
                 ProgramItem::Fn(fn_item) => {
                     let arg_types = fn_item
                         .args
                         .iter()
-                        .map(|(_, parsed_ty)| types.resolve_type(&parsed_ty.inner))
+                        .map(|(_, parsed_ty)| self.maybe_ty(types.resolve_type(&parsed_ty.inner)))
                         .collect();
-                    let ret_ty = types.resolve_type(&fn_item.ret_ty.inner);
+                    let ret_ty = self.maybe_ty(types.resolve_type(&fn_item.ret_ty.inner));
 
                     if self
                         .fn_types
@@ -270,13 +316,13 @@ impl<'ctx> HirResolver<'ctx> {
                         );
                     }
                 }
+                ProgramItem::Struct(_) => unreachable!("taken above"),
                 ProgramItem::Error => self.has_unparsed_item = true,
             }
         }
 
         // every item is resolved before `?`, which stops at the first `None`
-        let items: Vec<_> = program
-            .items
+        let items: Vec<_> = other_items
             .into_iter()
             .map(|item| self.resolve_item(item))
             .collect();
@@ -301,6 +347,7 @@ impl<'ctx> HirResolver<'ctx> {
         Some(Spanned {
             inner: match item.inner {
                 ProgramItem::Fn(fn_item) => hir::ProgramItem::Fn(self.resolve_fn(fn_item)?),
+                ProgramItem::Struct(_) => unreachable!("taken above"),
                 ProgramItem::Error => return None,
             },
             span: item.span,
@@ -346,7 +393,7 @@ impl<'ctx> HirResolver<'ctx> {
             None => (None, MaybeTy::Unknown),
         };
 
-        if body_ty != MaybeTy::Known(ret_ty.inner) {
+        if body_ty != ret_ty.inner {
             self.report(
                 format!(
                     "Function block type {:?} doesn't match its return type {:?}",
@@ -356,10 +403,26 @@ impl<'ctx> HirResolver<'ctx> {
             );
         }
 
+        let args = args
+            .into_iter()
+            .map(|arg| Some((arg.0, Self::spanned_ty(arg.1)?, arg.2)))
+            .collect::<Option<Vec<_>>>();
+
         Some(Spanned {
-            inner: hir::FnItem { name: fn_item.name, args, ret_ty, body: body? },
+            inner: hir::FnItem {
+                name: fn_item.name,
+                args: args?,
+                ret_ty: Self::spanned_ty(ret_ty)?,
+                body: body?,
+            },
             span,
         })
+    }
+
+    fn spanned_ty(
+        maybe_ty: SimpleSpanned<MaybeTy, Position>,
+    ) -> Option<SimpleSpanned<Ty, Position>> {
+        Some(Spanned { inner: maybe_ty.known()?, span: maybe_ty.span })
     }
 
     /// Resolves a type, keeping its span.
@@ -367,14 +430,15 @@ impl<'ctx> HirResolver<'ctx> {
     /// # Arguments
     /// - `ty`: the type as written.
     fn resolve_type(
-        &self,
+        &mut self,
         ty: SimpleSpanned<ast::ParsedType, Position>,
-    ) -> SimpleSpanned<Ty, Position> {
+    ) -> SimpleSpanned<MaybeTy, Position> {
         Spanned {
-            inner: self
-                .ctx
-                .type_arena
-                .resolve_type(&ty.inner),
+            inner: self.maybe_ty(
+                self.ctx
+                    .type_arena
+                    .resolve_type(&ty.inner),
+            ),
             span: ty.span,
         }
     }
@@ -443,7 +507,7 @@ impl<'ctx> HirResolver<'ctx> {
         // the initializer is resolved before the name is declared, so `let i32 x = x` reads the outer `x`
         let expr = declaration.expr.map(|expr| {
             let expr = self.resolve_rvalue(expr, scope)?;
-            if declaration_type.inner != expr.inner.ty {
+            if declaration_type.inner != MaybeTy::Known(expr.inner.ty) {
                 self.report(
                     format!(
                         "Declaration type {:?} is not the same as initialization type {:?}",
@@ -475,7 +539,7 @@ impl<'ctx> HirResolver<'ctx> {
         Some(Spanned {
             inner: hir::DeclarationStatement {
                 identifier: declaration.identifier,
-                declaration_type,
+                declaration_type: Self::spanned_ty(declaration_type)?,
                 expr,
                 id,
             },
@@ -570,7 +634,7 @@ impl<'ctx> HirResolver<'ctx> {
     ) -> Option<SimpleSpanned<Box<RValue>, Position>> {
         let span = expr.span;
         let rvalue = match *expr.inner {
-            expr @ (Expr::Assignment(_) | Expr::Deref(_) | Expr::Index(_)) => {
+            expr @ (Expr::Assignment(_) | Expr::Deref(_) | Expr::Index(_) | Expr::Field(_)) => {
                 self.resolve_load(Spanned { inner: Box::new(expr), span }, scope)?
             }
             Expr::Binary(binary) => self.resolve_binary(binary, scope)?,
@@ -581,7 +645,9 @@ impl<'ctx> HirResolver<'ctx> {
             }
             Expr::Cast(cast) => self.resolve_cast(cast, scope)?,
             Expr::Primary(primary) => match primary.inner {
-                PrimaryExpr::Literal(literal) => self.resolve_literal(literal.inner, false),
+                PrimaryExpr::Literal(literal) => {
+                    self.resolve_literal(literal.inner, scope, false)?
+                }
                 PrimaryExpr::Call(call) => self.resolve_call(call, scope)?,
                 var @ PrimaryExpr::Var(_) => {
                     let var = Expr::Primary(Spanned { inner: var, span: primary.span });
@@ -643,7 +709,7 @@ impl<'ctx> HirResolver<'ctx> {
             Expr::Primary(primary) => match primary.inner {
                 PrimaryExpr::Literal(literal) => {
                     self.report("Literal expression cannot be an lvalue", span);
-                    self.resolve_literal(literal.inner, false);
+                    self.resolve_literal(literal.inner, scope, false);
                     return None;
                 }
                 PrimaryExpr::Call(call) => {
@@ -668,6 +734,52 @@ impl<'ctx> HirResolver<'ctx> {
                     self.deref(address, span)?
                 }
             },
+            Expr::Field(field_expr) => {
+                let expr = self.resolve_lvalue(field_expr.inner.expr, scope)?;
+
+                let field_ty = match &*expr.ty {
+                    ResolvedType::Struct(struct_ty) => {
+                        match struct_ty
+                            .fields
+                            .get()
+                            .unwrap()
+                            .get(&field_expr.inner.field_name.inner)
+                        {
+                            Some(field_ty) => MaybeTy::Known(*field_ty),
+                            None => {
+                                self.diagnostics.push(Diagnostic {
+                                    message: format!(
+                                        "struct type {} does not have a field named {}",
+                                        struct_ty.name, field_expr.inner.field_name.inner
+                                    )
+                                    .to_string(),
+                                    span: field_expr.inner.field_name.span,
+                                });
+                                MaybeTy::Unknown
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diagnostics.push(Diagnostic {
+                            message: format!(
+                                "cannot perform field access on non-struct type, got type {:?}",
+                                expr.ty
+                            )
+                            .to_string(),
+                            span: field_expr.inner.field_name.span,
+                        });
+                        MaybeTy::Unknown
+                    }
+                };
+
+                hir::LValue {
+                    kind: LValueKind::Field(Spanned {
+                        inner: hir::FieldExpr { expr, field_name: field_expr.inner.field_name },
+                        span: field_expr.span,
+                    }),
+                    ty: field_ty.known()?,
+                }
+            }
         };
         Some(Spanned { inner: Box::new(lvalue), span })
     }
@@ -744,7 +856,7 @@ impl<'ctx> HirResolver<'ctx> {
         match resolved {
             Some((id, ty)) => Some(LValue {
                 kind: LValueKind::Var(Spanned { inner: hir::VarExpr { name, id }, span: var.span }),
-                ty: ty?,
+                ty: ty?.known()?,
             }),
             None => {
                 if !scope.poisoned {
@@ -859,11 +971,14 @@ impl<'ctx> HirResolver<'ctx> {
         let span = cast.span;
         let cast_ty = self.resolve_type(cast.inner.cast_ty);
         let expr = self.resolve_rvalue(cast.inner.expr, scope)?;
-        self.check_cast(expr.inner.ty, cast_ty.inner, span);
+        self.check_cast(expr.inner.ty, cast_ty.inner.known()?, span);
 
         Some(RValue {
-            ty: cast_ty.inner,
-            kind: RValueKind::Cast(Spanned { inner: hir::CastExpr { expr, cast_ty }, span }),
+            ty: cast_ty.inner.known()?,
+            kind: RValueKind::Cast(Spanned {
+                inner: hir::CastExpr { expr, cast_ty: Self::spanned_ty(cast_ty)? },
+                span,
+            }),
         })
     }
 
@@ -965,7 +1080,7 @@ impl<'ctx> HirResolver<'ctx> {
                 let arg = self.resolve_rvalue(arg, scope)?;
                 // there is no type to check if there are too many arguments
                 if let Some(arg_ty) = fn_type.arg_types.get(i)
-                    && arg.inner.ty != *arg_ty
+                    && MaybeTy::Known(arg.inner.ty) != *arg_ty
                 {
                     self.report(
                         format!(
@@ -986,7 +1101,7 @@ impl<'ctx> HirResolver<'ctx> {
 
         Some(RValue {
             kind: RValueKind::Call(Spanned { inner: hir::CallExpr { fn_name, args }, span }),
-            ty: fn_type.ret_ty,
+            ty: fn_type.ret_ty.known()?,
         })
     }
 
@@ -1101,7 +1216,7 @@ impl<'ctx> HirResolver<'ctx> {
             Expr::Primary(Spanned { inner: PrimaryExpr::Literal(literal), .. })
                 if operator.inner == UnaryOperator::Negative =>
             {
-                let literal = self.resolve_literal(literal.inner, true);
+                let literal = self.resolve_literal(literal.inner, scope, true)?;
                 Spanned { inner: Box::new(literal), span: expr_span }
             }
             expr => {
@@ -1147,10 +1262,15 @@ impl<'ctx> HirResolver<'ctx> {
     /// - `literal`: the literal.
     /// - `negated`: whether the literal is the operand of a `-`, which puts one more in range of a signed
     ///   type, such as 2^63 of an i64.
-    fn resolve_literal(&mut self, literal: ast::LiteralExpr, negated: bool) -> RValue {
+    fn resolve_literal(
+        &mut self,
+        literal_expr: ast::LiteralExpr,
+        scope: &Scope<'_>,
+        negated: bool,
+    ) -> Option<RValue> {
         let types = self.ctx.type_arena;
-        let ty = match &literal.value.inner {
-            Literal::Int(value, suffix) => {
+        let (literal, ty) = match literal_expr.value.inner {
+            ast::Literal::Int(value, suffix) => {
                 let (ty, max) = match suffix {
                     IntSuffix::I8 => (BasicType::I8, i8::MAX as u64 + negated as u64),
                     IntSuffix::U8 => (BasicType::U8, u8::MAX as u64),
@@ -1160,25 +1280,114 @@ impl<'ctx> HirResolver<'ctx> {
                     IntSuffix::U64 => (BasicType::U64, u64::MAX),
                 };
                 let ty = types.basic(ty);
-                if *value > max {
+                if value > max {
                     let sign = if negated { "-" } else { "" };
                     self.report(
                         format!("{sign}{value} is out of range for {ty:?}"),
-                        literal.value.span,
+                        literal_expr.value.span,
                     );
                 }
-                ty
+                (hir::Literal::Int(value, suffix), ty)
             }
-            Literal::Float(_, FloatSuffix::F32) => types.basic(BasicType::F32),
-            Literal::Float(_, FloatSuffix::F64) => types.basic(BasicType::F64),
-            Literal::Bool(_) => types.basic(BasicType::Boolean),
-            Literal::String(s) => {
+            ast::Literal::Float(f, FloatSuffix::F32) => (
+                hir::Literal::Float(f, FloatSuffix::F32),
+                types.basic(BasicType::F32),
+            ),
+            ast::Literal::Float(f, FloatSuffix::F64) => (
+                hir::Literal::Float(f, FloatSuffix::F64),
+                types.basic(BasicType::F64),
+            ),
+            ast::Literal::Bool(b) => (hir::Literal::Bool(b), types.basic(BasicType::Boolean)),
+            ast::Literal::String(s) => {
                 let char_ty = types.basic(BasicType::U8);
-                types.ptr(types.array(char_ty, s.len() as u64 + 1))
+                let ty = types.ptr(types.array(char_ty, s.len() as u64 + 1));
+                (hir::Literal::String(s), ty)
+            }
+            ast::Literal::Struct(struct_literal) => {
+                self.resolve_struct_literal(struct_literal, scope)?
             }
         };
 
-        RValue { kind: RValueKind::Literal(literal.value), ty }
+        Some(hir::RValue {
+            kind: RValueKind::Literal(Spanned { inner: literal, span: literal_expr.value.span }),
+            ty,
+        })
+    }
+
+    fn resolve_struct_literal(
+        &mut self,
+        struct_literal: SimpleSpanned<ast::StructLiteral, Position>,
+        scope: &Scope<'_>,
+    ) -> Option<(hir::Literal, Ty)> {
+        let struct_ty = self.maybe_ty(
+            self.ctx
+                .type_arena
+                .resolve_type(&ast::ParsedType::Struct(struct_literal.inner.ty.clone())),
+        );
+
+        let struct_name = struct_literal.inner.ty.inner.clone();
+        let mut fields = vec![];
+        for (field_name, expr) in struct_literal.inner.fields {
+            let expected_field_ty = match struct_ty {
+                MaybeTy::Known(struct_ty) => {
+                    if let ResolvedType::Struct(struct_ty) = &*struct_ty {
+                        match struct_ty
+                            .fields
+                            .get()
+                            .unwrap()
+                            .get(&field_name.inner)
+                        {
+                            Some(field_ty) => MaybeTy::Known(*field_ty),
+                            None => {
+                                self.diagnostics.push(Diagnostic {
+                                    message: format!(
+                                        "field name {} doesn't exist for struct {}",
+                                        field_name.inner, struct_name
+                                    ),
+                                    span: field_name.span,
+                                });
+                                MaybeTy::Unknown
+                            }
+                        }
+                    } else {
+                        unreachable!("foo");
+                    }
+                }
+                MaybeTy::Unknown => MaybeTy::Unknown,
+            };
+
+            let expr = self.resolve_rvalue(expr, scope);
+
+            if let Some(expr) = &expr
+                && MaybeTy::Known(expr.ty) != expected_field_ty
+            {
+                self.diagnostics.push(Diagnostic {
+                    message: format!(
+                        "Expected type {:?} for field {} of struct {}, got {:?}",
+                        expected_field_ty.known().unwrap(),
+                        field_name.inner,
+                        struct_name,
+                        expr.ty
+                    ),
+                    span: expr.span,
+                });
+            }
+
+            fields.push((field_name, expr));
+        }
+
+        let fields = fields
+            .into_iter()
+            .map(|(name, expr)| Some((name, expr?)))
+            .collect::<Option<Vec<_>>>();
+
+        Some((
+            hir::Literal::Struct(Spanned {
+                inner: hir::StructLiteral { fields: fields? },
+                span: struct_literal.span,
+            }),
+            struct_ty.known()?,
+        ))
     }
 
     /// Resolves a loop.

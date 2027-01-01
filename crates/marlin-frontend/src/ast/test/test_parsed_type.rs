@@ -64,6 +64,11 @@ fn test_parsed_type() {
             "{source}"
         );
     }
+
+    assert_eq!(
+        parse(ParsedType::parser(), "S"),
+        Ok(ParsedType::Struct(at("S".to_string(), 1, 1)))
+    );
 }
 
 /// Each prefix applies to the whole type after it.
@@ -93,6 +98,14 @@ fn test_parsed_type_prefixes() {
         (
             "[2][3]i64",
             ParsedType::Array(ArrayType { ty: int_array(9), size: 2 }),
+        ),
+        (
+            "*S",
+            ParsedType::Ptr(at(
+                Box::new(ParsedType::Struct(at("S".to_string(), 2, 2))),
+                2,
+                2,
+            )),
         ),
     ];
 

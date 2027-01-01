@@ -178,7 +178,8 @@ fn assert_type(expr: &str, ty: &str) {
     let actual = checked.inner.ty;
     let expected = ctx
         .type_arena
-        .resolve_type(&parse(ParsedType::parser(), ty).expect(ty));
+        .resolve_type(&parse(ParsedType::parser(), ty).expect(ty))
+        .expect(ty);
     assert_eq!(actual, expected, "`{expr}` is {:?}, not {ty}", *actual);
 }
 

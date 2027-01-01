@@ -1,3 +1,20 @@
+struct Foobar {
+    foo: i64,
+    bar: i64
+}
+
+struct Moo {
+    foobar: Foobar
+}
+
+fn process_foobar(foobar: *Foobar) -> i64 {
+    let Foobar Foobar = Foobar.{
+        foo: 10i64,
+        bar: 5i64
+    };
+    result (*foobar).foo + (*foobar).bar;
+} 
+
 fn print(str: *[]u8) -> void {
     let i64 i = 0i64;
     while (*str)[i] != '\0' {

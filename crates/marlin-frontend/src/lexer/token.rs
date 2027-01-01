@@ -20,6 +20,7 @@
 
 use std::fmt;
 use std::fmt::Display;
+use std::fmt::write;
 
 #[cfg(test)]
 use chumsky::span::SimpleSpan;
@@ -48,8 +49,6 @@ pub struct Position {
 pub enum TokenError {
     #[default]
     Unknown,
-    /// A float literal without its type.
-    MissingSuffix,
 }
 
 /// The type at the end of an integer literal.
@@ -173,6 +172,9 @@ pub enum Token {
     #[token(">>")]
     RightShift,
 
+    #[token(".")]
+    Dot,
+
     #[token("let")]
     Let,
 
@@ -193,6 +195,9 @@ pub enum Token {
 
     #[token("as")]
     As,
+
+    #[token("struct")]
+    Struct,
 
     /// `result`, `result!`, `result!!`, ...: the number of `!` is how many blocks further out to exit.
     #[regex("result!*", |lex| lex.slice().len() - "result".len())]
@@ -225,11 +230,13 @@ pub enum Token {
     #[token("bool")]
     Bool,
 
-    /// The value and its type. Only an array's size has no type. A char literal is another way to write a u8.
+    /// The value and its type, if it is written: an array's size can't have one, and any other integer without
+    /// one is an i32. A char literal is another way to write a u8.
     #[regex("(0x[0-9a-fA-F]+|0b[01]+|[0-9]+)(i8|u8|i32|u32|i64|u64)?", |lex| parse_int(lex.slice()))]
     #[regex(r"'(\\[^\n\r]|[^'\\\n\r])'", parse_char_literal)]
     IntLiteral((u64, Option<IntSuffix>)),
 
+    /// The value and its type, which is f32 if it isn't written.
     #[regex(r"[0-9]+\.[0-9]+(f32|f64)?", |lex| parse_float(lex.slice()))]
     FloatLiteral((NotNan<f64>, FloatSuffix)),
 
@@ -276,7 +283,7 @@ impl Token {
     /// Whether the token can only be the start of a top-level item, so that the parser can restart there
     /// after an error.
     pub fn starts_item(&self) -> bool {
-        matches!(self, Self::Fn)
+        matches!(self, Self::Fn | Self::Struct)
     }
 
     /// Whether the token can only be the start of a statement, so that the parser can restart there after
@@ -321,6 +328,7 @@ impl Display for Token {
             Token::Bar => write!(f, "|"),
             Token::LeftShift => write!(f, "<<"),
             Token::RightShift => write!(f, ">>"),
+            Token::Dot => write!(f, "."),
             Token::Let => write!(f, "let"),
             Token::If => write!(f, "if"),
             Token::Else => write!(f, "else"),
@@ -328,6 +336,7 @@ impl Display for Token {
             Token::While => write!(f, "while"),
             Token::Loop => write!(f, "loop"),
             Token::As => write!(f, "as"),
+            Token::Struct => write!(f, "struct"),
             Token::Result(depth) => write!(f, "result{}", "!".repeat(*depth)),
             Token::I8 => write!(f, "i8"),
             Token::U8 => write!(f, "u8"),
@@ -368,7 +377,6 @@ impl Display for TokenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unknown => write!(f, "invalid token"),
-            Self::MissingSuffix => write!(f, "float literal without a type, such as `1.5f64`"),
         }
     }
 }
@@ -414,15 +422,17 @@ fn parse_int(literal: &str) -> Result<(u64, Option<IntSuffix>), TokenError> {
 /// - `literal`: the literal, with its suffix if it has one.
 ///
 /// # Returns
-/// The nearest value of its type and the suffix, or `Err` if it has no suffix or is too large for its type.
+/// The nearest value of its type and the suffix, which is f32 if it has none, or `Err` if it is too large for
+/// its type.
 fn parse_float(literal: &str) -> Result<(NotNan<f64>, FloatSuffix), TokenError> {
-    let (value, suffix) = if let Some(number) = literal.strip_suffix("f32") {
-        // an f64 in between would round twice
-        (number.parse::<f32>().map(f64::from), FloatSuffix::F32)
-    } else if let Some(number) = literal.strip_suffix("f64") {
+    let (value, suffix) = if let Some(number) = literal.strip_suffix("f64") {
         (number.parse::<f64>(), FloatSuffix::F64)
     } else {
-        return Err(TokenError::MissingSuffix);
+        let number = literal
+            .strip_suffix("f32")
+            .unwrap_or(literal);
+        // an f64 in between would round twice
+        (number.parse::<f32>().map(f64::from), FloatSuffix::F32)
     };
 
     let value = value.map_err(|_| TokenError::Unknown)?;

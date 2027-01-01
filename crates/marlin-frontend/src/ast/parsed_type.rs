@@ -33,6 +33,8 @@ use strum::VariantArray;
 
 use crate::ast::TokenIter;
 #[cfg(test)]
+use crate::ast::test_utils::rand_identifier;
+#[cfg(test)]
 use crate::ast::test_utils::zero_spanned;
 use crate::lexer::Position;
 use crate::lexer::Token;
@@ -71,6 +73,7 @@ pub struct ArrayType {
 #[cfg_attr(test, derive(EnumDiscriminants))]
 #[cfg_attr(test, strum_discriminants(name(ParsedTypeKind), derive(VariantArray)))]
 pub enum ParsedType {
+    Struct(SimpleSpanned<String, Position>),
     Basic(BasicType),
     /// Holds the type pointed to.
     Ptr(SimpleSpanned<Box<ParsedType>, Position>),
@@ -102,8 +105,9 @@ impl ParsedType {
     /// Each prefix applies to the whole type after it, so `[3]*i32` is an array of pointers, and
     /// `*[3]i32` is a pointer to an array.
     ///
-    /// ParsedType = prefix* ( "i8" | "u8" | "i32" | "u32" | "i64" | "u64" | "f32" | "f64" | "bool" | "void" ) ;
+    /// ParsedType = prefix* ( basic | Identifier ) ;
     /// prefix     = "*" | "[" "]" | "[" IntLiteral "]" ;
+    /// basic      = "i8" | "u8" | "i32" | "u32" | "i64" | "u64" | "f32" | "f64" | "bool" | "void" ;
     pub fn parser<'src, I: TokenIter<'src>>() -> parser!(Self) {
         let basic = select! {
             Token::I8 => BasicType::I8,
@@ -117,7 +121,13 @@ impl ParsedType {
             Token::Bool => BasicType::Boolean,
             Token::Void => BasicType::Void,
         }
-        .labelled("type");
+        .map(Self::Basic);
+
+        let struct_name = select! { Token::Identifier(name) => name }
+            .spanned()
+            .map(Self::Struct);
+
+        let base = basic.or(struct_name).labelled("type");
 
         let brackets = select! { Token::IntLiteral((size, None)) => size }
             .labelled("integer literal")
@@ -131,19 +141,14 @@ impl ParsedType {
 
         prefix
             .repeated()
-            .foldr_with(
-                basic
-                    .map(|basic| Box::new(Self::Basic(basic)))
-                    .spanned(),
-                |prefix, ty, extra| Spanned {
-                    inner: Box::new(match prefix {
-                        TypePrefix::Ptr => Self::Ptr(ty),
-                        TypePrefix::Slice => Self::Slice(ty),
-                        TypePrefix::Array(size) => Self::Array(ArrayType { ty, size }),
-                    }),
-                    span: extra.span(),
-                },
-            )
+            .foldr_with(base.map(Box::new).spanned(), |prefix, ty, extra| Spanned {
+                inner: Box::new(match prefix {
+                    TypePrefix::Ptr => Self::Ptr(ty),
+                    TypePrefix::Slice => Self::Slice(ty),
+                    TypePrefix::Array(size) => Self::Array(ArrayType { ty, size }),
+                }),
+                span: extra.span(),
+            })
             .map(|ty| *ty.inner)
             .labelled("type")
     }
@@ -202,6 +207,7 @@ impl ParsedType {
                 ParsedTypeKind::Array => {
                     Self::Array(ArrayType { ty: zero_spanned(Box::new(ty)), size: rng.random() })
                 }
+                ParsedTypeKind::Struct => Self::Struct(zero_spanned(rand_identifier(rng))),
             };
         }
         ty
@@ -230,6 +236,7 @@ impl ParsedType {
                 ]);
                 array.ty.inner.into_tokens(tokens);
             }
+            Self::Struct(identifier) => tokens.push(Token::Identifier(identifier.inner)),
         }
     }
 }

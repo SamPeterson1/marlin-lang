@@ -20,10 +20,11 @@
 
 use ordered_float::NotNan;
 
-use super::Literal;
-use super::LiteralExpr;
+use crate::ast::Literal;
+use crate::ast::LiteralExpr;
 use crate::ast::test_utils::assert_error;
 use crate::ast::test_utils::at;
+use crate::ast::test_utils::expr;
 use crate::ast::test_utils::label;
 use crate::ast::test_utils::parse;
 use crate::lexer::FloatSuffix;
@@ -46,6 +47,7 @@ use crate::lexer::Token;
 fn test_literal_expr() {
     let cases = [
         ("42u8", Literal::Int(42, IntSuffix::U8)),
+        ("42", Literal::Int(42, IntSuffix::I32)),
         (
             "1.5f32",
             Literal::Float(NotNan::new(1.5).unwrap(), FloatSuffix::F32),
@@ -57,17 +59,20 @@ fn test_literal_expr() {
 
     for (source, literal) in cases {
         assert_eq!(
-            parse(LiteralExpr::parser(), source),
+            parse(LiteralExpr::parser(expr()), source),
             Ok(LiteralExpr { value: at(literal, 1, source.len()) }),
             "{source}"
         );
     }
+
+    let literal = parse(LiteralExpr::parser(expr()), "S.{}").unwrap();
+    assert!(matches!(literal.value.inner, Literal::Struct(_)));
 }
 
 #[test]
 fn test_literal_expr_errors() {
     assert_error(
-        LiteralExpr::parser(),
+        LiteralExpr::parser(expr()),
         ";",
         at(Token::Semicolon, 1, 1),
         label("literal"),

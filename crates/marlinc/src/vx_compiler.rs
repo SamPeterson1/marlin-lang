@@ -1,5 +1,5 @@
 // =============================================================================
-// Copyright (C) 2026 Sam Peterson
+// Copyright (C) 2027 Sam Peterson
 // Licensed under the GNU General Public License v3.0; see LICENSE.
 //
 // Description:
@@ -23,11 +23,11 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 use marlin_frontend::ast::BasicType;
-use marlin_frontend::ast::Literal;
 use marlin_frontend::compiler::mir::BinaryOperator;
 use marlin_frontend::compiler::mir::BlockTerminator;
 use marlin_frontend::compiler::mir::CallInstruction;
 use marlin_frontend::compiler::mir::Instruction;
+use marlin_frontend::compiler::mir::Literal;
 use marlin_frontend::compiler::mir::MirBlockId;
 use marlin_frontend::compiler::mir::MirContext;
 use marlin_frontend::compiler::mir::MirFunction;
@@ -38,6 +38,7 @@ use marlin_frontend::compiler::types::ResolvedType;
 use marlin_frontend::compiler::types::Ty;
 use marlin_frontend::lexer::FloatSuffix;
 
+use crate::struct_fields::ordered_fields;
 use crate::vx_asm::Assembler;
 use crate::vx_asm::Inst;
 use crate::vx_asm::Label;
@@ -216,11 +217,91 @@ impl<'a> VxCompiler<'a> {
             ResolvedType::Slice(_) => {
                 panic!("a slice has no size, so it can only be used through a pointer")
             }
+            ResolvedType::Struct(struct_ty) => {
+                let end = ordered_fields(struct_ty)
+                    .into_iter()
+                    .fold(0, |end, (_, ty)| Self::field_end(end, ty));
+                // so that the next struct in an array is aligned too
+                end.checked_next_multiple_of(Self::align_of(ty))
+                    .expect("struct is too large")
+            }
         }
     }
 
-    /// Checks whether a type is kept in memory because no register holds it: arrays, and void, which is
-    /// empty. A register that is said to hold such a value holds its address.
+    /// Gets what the address of a type must be a multiple of.
+    ///
+    /// # Arguments
+    /// - `ty`: the type.
+    ///
+    /// # Panics
+    /// If `ty` is a slice, which has no size.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::align_of(struct_ty); // for `struct S { a: u8, b: i32 }`, 4
+    /// ```
+    fn align_of(ty: Ty) -> u32 {
+        match &*ty {
+            ResolvedType::Array(array) => Self::align_of(array.ty),
+            ResolvedType::Struct(struct_ty) => ordered_fields(struct_ty)
+                .into_iter()
+                .map(|(_, ty)| Self::align_of(ty))
+                .max()
+                .unwrap_or(1),
+            // void has no size, but every address is a multiple of 1
+            _ => Self::size_of(ty).max(1),
+        }
+    }
+
+    /// Gets where a field ends in its struct.
+    ///
+    /// # Arguments
+    /// - `previous_end`: where the field before it ends, or 0 for the first one.
+    /// - `ty`: the field's type.
+    ///
+    /// # Panics
+    /// If the offset does not fit in 32 bits.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::field_end(1, i32_ty); // 8, as it starts at 4
+    /// ```
+    fn field_end(previous_end: u32, ty: Ty) -> u32 {
+        previous_end
+            .checked_next_multiple_of(Self::align_of(ty))
+            .and_then(|start| start.checked_add(Self::size_of(ty)))
+            .expect("struct is too large")
+    }
+
+    /// Gets where a field starts in its struct.
+    ///
+    /// # Arguments
+    /// - `ty`: the type of the struct.
+    /// - `field_name`: the field.
+    ///
+    /// # Panics
+    /// If `ty` is not a struct with that field.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// Self::field_offset(struct_ty, "b"); // for `struct S { a: u8, b: i32 }`, 4
+    /// ```
+    fn field_offset(ty: Ty, field_name: &str) -> i32 {
+        let ResolvedType::Struct(struct_ty) = &*ty else {
+            panic!("{ty:?} is not a struct");
+        };
+        let mut end = 0;
+        for (name, ty) in ordered_fields(struct_ty) {
+            end = Self::field_end(end, ty);
+            if name == field_name {
+                return (end - Self::size_of(ty)) as i32;
+            }
+        }
+        unreachable!("checked by the type checker")
+    }
+
+    /// Checks whether a type is kept in memory because no register holds it: arrays, structs, and void, which
+    /// is empty. A register that is said to hold such a value holds its address.
     ///
     /// # Arguments
     /// - `ty`: the type.
@@ -232,7 +313,7 @@ impl<'a> VxCompiler<'a> {
     fn is_in_memory(ty: Ty) -> bool {
         matches!(
             &*ty,
-            ResolvedType::Array(_) | ResolvedType::Basic(BasicType::Void)
+            ResolvedType::Array(_) | ResolvedType::Struct(_) | ResolvedType::Basic(BasicType::Void)
         )
     }
 
@@ -500,12 +581,8 @@ impl<'a> VxCompiler<'a> {
             return;
         }
 
-        let mut element = ty;
-        while let ResolvedType::Array(array) = &*element {
-            element = array.ty;
-        }
-        // an element is only aligned to its own size
-        let (load, store, step) = match Self::size_of(element) {
+        // the size is a multiple of the alignment
+        let (load, store, step) = match Self::align_of(ty) {
             8 => (Op::Ld, Op::Sd, 8),
             4 => (Op::Lw, Op::Sw, 4),
             _ => (Op::Lb, Op::Sb, 1),
@@ -550,11 +627,11 @@ impl<'a> VxCompiler<'a> {
     }
 
     /// Where each argument is passed: in a register, or at an offset into the stack arguments. Also returns
-    /// the size of the stack arguments. A function that returns an array takes the address to write it to as
-    /// an extra first argument.
+    /// the size of the stack arguments. A function that returns an array or a struct takes the address to
+    /// write it to as an extra first argument.
     fn argument_places(args: &[Ty], ret_ty: Ty) -> (Vec<Result<Reg, u32>>, u32) {
         let (mut ints, mut floats, mut stack_size) = (0, 0, 0);
-        if let ResolvedType::Array(_) = &*ret_ty {
+        if let ResolvedType::Array(_) | ResolvedType::Struct(_) = &*ret_ty {
             ints += 1;
         }
         let places = args
@@ -595,7 +672,7 @@ impl<'a> VxCompiler<'a> {
         self.emit(Inst::Register(Op::Add, SP, SP, T0));
 
         let mir = self.mir;
-        let ret_slot = if let ResolvedType::Array(_) = &*fn_item.ret_ty {
+        let ret_slot = if let ResolvedType::Array(_) | ResolvedType::Struct(_) = &*fn_item.ret_ty {
             let offset = self.reserve(8);
             self.emit_slot_store(Reg::R(FIRST_ARG), offset);
             Some(offset)
@@ -603,7 +680,7 @@ impl<'a> VxCompiler<'a> {
             None
         };
 
-        // all of them are saved first, because copying an array overwrites argument registers
+        // all of them are saved first, because copying one in memory overwrites argument registers
         let types: Vec<Ty> = fn_item
             .args
             .iter()
@@ -735,6 +812,24 @@ impl<'a> VxCompiler<'a> {
                             .add_rodata([value.as_bytes(), b"\0"].concat());
                         self.emit(Inst::La(T0, symbol));
                         return self.define(constant.result, T0);
+                    }
+                    Literal::Struct(struct_literal) => {
+                        let struct_ty = self.ty(constant.result);
+                        let offset = self.reserve(Self::size_of(struct_ty));
+                        self.rvalues
+                            .insert(constant.result, offset);
+                        for (field_name, field) in &struct_literal.fields {
+                            let ty = self.ty(*field);
+                            let offset = offset + Self::field_offset(struct_ty, field_name);
+                            let value = self.read_either(*field, T0, FT0);
+                            if Self::is_in_memory(ty) {
+                                self.emit_frame_address(T1, offset);
+                                self.emit_copy(ty);
+                            } else {
+                                self.emit_frame_access(Self::memory_ops(ty).1, value, offset);
+                            }
+                        }
+                        return;
                     }
                 };
                 self.emit_constant(T0, value);
@@ -871,6 +966,23 @@ impl<'a> VxCompiler<'a> {
                 self.emit(Inst::Register(Op::Add, T0, T0, T1));
                 self.define_address(index.result, T0);
             }
+
+            Instruction::Field(field) => {
+                let field_offset =
+                    Self::field_offset(self.mir.lvalue(field.value).ty, &field.field_name);
+                match self.place(field.value) {
+                    Place::Frame(offset) => {
+                        self.lvalues
+                            .insert(field.result, Place::Frame(offset + field_offset));
+                    }
+                    Place::Pointer(offset) => {
+                        self.emit_slot_load(T0, offset);
+                        self.emit_constant(ADDR, field_offset as i64);
+                        self.emit(Inst::Register(Op::Add, T0, T0, ADDR));
+                        self.define_address(field.result, T0);
+                    }
+                }
+            }
         }
     }
 
@@ -903,7 +1015,7 @@ impl<'a> VxCompiler<'a> {
                 }
             }
         }
-        if let ResolvedType::Array(_) = &*ret_ty {
+        if let ResolvedType::Array(_) | ResolvedType::Struct(_) = &*ret_ty {
             self.define_in_memory(call.dest, Reg::R(FIRST_ARG));
         } else if Self::is_in_memory(ret_ty) {
             // void, so nothing is written there

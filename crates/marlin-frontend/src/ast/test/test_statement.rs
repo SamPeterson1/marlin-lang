@@ -108,6 +108,11 @@ fn test_statement_recovery() {
             "{ let i64 x = result a b; };", //
             "            ^ ^        ^    ",
         ),
+        // the fields of a struct literal aren't mistaken for statements
+        (
+            "{ let = S.{ a: 1i32, b: 2i32 }; a b; };", //
+            "      ^                           ^    ",
+        ),
     ];
 
     for (source, marks) in cases {

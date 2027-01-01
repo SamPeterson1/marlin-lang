@@ -58,12 +58,12 @@ fn test_fuzz() {
         program.clone().into_tokens(&mut tokens);
 
         // the generated nodes all have `ZERO_SPAN`, so give it to every token too
-        let spanned = tokens
+        let spanned: Vec<_> = tokens
             .into_iter()
             .map(|token| (token, ZERO_SPAN))
             .collect();
 
-        match parse_tokens(Program::parser(), spanned) {
+        match parse_tokens(Program::parser(), spanned.iter().cloned()) {
             Ok(parsed) => assert!(parsed == program, "seed {seed}: parsed to a different AST"),
             Err(_) => panic!("seed {seed}: didn't parse"),
         }

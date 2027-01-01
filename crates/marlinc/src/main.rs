@@ -16,6 +16,7 @@
 
 mod mir_compiler;
 //mod codegen;
+mod struct_fields;
 mod vx_asm;
 //mod diagnostic;
 mod vx_compiler;
