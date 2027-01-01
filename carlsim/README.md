@@ -74,6 +74,7 @@ Marlin has no comments or constants, so these are written as numbers in the sour
   `0x5000` is en passant, `0x8000` to `0xB000` promote to a knight, bishop, rook or queen.
 - `game_state`: castling rights in bits 0–3 (white queenside, white kingside, black queenside, black kingside), en passant
   file plus 1 in bits 4–7, black to move in bit 8, halfmove clock from bit 9.
+- `square_values`: the kind of piece, then 1 for white and 0 for black, then the square.
 - Directions: 0 is north, then clockwise to 7. 8 is none.
 - Move generation: 0 is all moves, 1 captures, 2 quiet moves.
 - Transposition table entries: 0 is exact, 1 an upper bound, 2 a lower bound.
@@ -90,11 +91,12 @@ Fixed:
 - A search could return an old move if the position was already in the transposition table.
 - `Qh4e1`, `Qh7#` and `exd8=Q` were not understood in algebraic notation.
 - The en passant square was printed on the wrong rank.
+- `evaluate` used white's square tables for black and black's for white, added black's king square value instead of
+  subtracting it, and had the wrong sign when black was checkmated.
 - Book moves are only played if they are legal, and `ai` no longer crashes when the game is over.
 
-Kept, because they change how the engine plays:
+Kept:
 
-- `evaluate` adds black's king square value instead of subtracting it, and has the wrong sign when black is checkmated.
 - Transposition table bounds are used as if they were exact.
 - Zobrist keys only have 31 bits. `Book.txt` depends on them.
 

@@ -1392,7 +1392,7 @@ fn evaluate(g: *Carlsim) -> i32 {
         result! 0;
     };
     if (*g).mate_status == 2 {
-        result! if turn == 0 { result -65535; } else { result 65535; };
+        result! -65535;
     };
 
     let i32 eval = 0;
@@ -1403,12 +1403,12 @@ fn evaluate(g: *Carlsim) -> i32 {
         while kind < 5 {
             let u64 pieces = (*g).pieces[kind][color];
             while pieces != 0u64 {
-                side = side + (*g).piece_values[kind] + (*g).square_values[kind][color][pop_lsb(g, &pieces)] * 3 / 2;
+                side = side + (*g).piece_values[kind] + (*g).square_values[kind][1 - color][pop_lsb(g, &pieces)] * 3 / 2;
             };
             kind = kind + 1;
         };
+        side = side + 2 * (*g).square_values[5][1 - color][get_lsb(g, (*g).pieces[5][color])];
         eval = eval + if color == 0 { result side; } else { result -side; };
-        eval = eval + 2 * (*g).square_values[5][color][get_lsb(g, (*g).pieces[5][color])];
         color = color + 1;
     };
     result if turn == 0 { result eval; } else { result -eval; };
