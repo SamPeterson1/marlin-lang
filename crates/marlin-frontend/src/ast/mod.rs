@@ -56,6 +56,7 @@ pub use expr::BlockExpr;
 pub use expr::CallExpr;
 pub use expr::CastExpr;
 pub use expr::Expr;
+pub use expr::FieldExpr;
 pub use expr::IfExpr;
 pub use expr::IndexExpr;
 pub use expr::Literal;
