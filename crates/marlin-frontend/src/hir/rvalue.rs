@@ -33,8 +33,8 @@ use crate::hir::IfExpr;
 use crate::hir::LValue;
 use crate::hir::Literal;
 use crate::hir::LoopExpr;
-use crate::hir::UnaryExpr;
 use crate::hir::Scope;
+use crate::hir::UnaryExpr;
 use crate::lexer::Position;
 
 // -----------------------------------------------------------------------------

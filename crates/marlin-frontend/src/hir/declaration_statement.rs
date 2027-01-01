@@ -25,10 +25,10 @@ use crate::ast;
 use crate::compiler::types::Ty;
 use crate::hir;
 use crate::hir::HirResolver;
-use crate::hir::RValue;
-use crate::hir::VarId;
 use crate::hir::MaybeTy;
+use crate::hir::RValue;
 use crate::hir::Scope;
+use crate::hir::VarId;
 use crate::lexer::Position;
 
 // -----------------------------------------------------------------------------

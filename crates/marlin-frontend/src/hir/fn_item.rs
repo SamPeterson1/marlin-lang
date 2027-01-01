@@ -28,9 +28,9 @@ use crate::compiler::types::Ty;
 use crate::hir;
 use crate::hir::BlockExpr;
 use crate::hir::HirResolver;
-use crate::hir::VarId;
 use crate::hir::MaybeTy;
 use crate::hir::Scope;
+use crate::hir::VarId;
 use crate::lexer::Position;
 
 // -----------------------------------------------------------------------------
