@@ -1,0 +1,2404 @@
+struct MagicTable {
+    shift: u64,
+    magic: u64,
+    items: *[]u64
+}
+
+struct TTEntry {
+    key: u64,
+    best_move: i32,
+    eval: i32,
+    depth: i32,
+    kind: i32
+}
+
+struct Carlsim {
+    codes: [64]i32,
+    game_state: i32,
+    mate_status: i32,
+    pieces: [6][2]u64,
+    occupied: u64,
+    colors: [2]u64,
+    zobrist: u64,
+    flipped: bool,
+
+    piece_square_keys: [12][64]u64,
+    black_to_move_key: u64,
+    castle_keys: [16]u64,
+    ep_file_keys: [8]u64,
+
+    bit_index: [64]i32,
+    direction_offsets: [8][2]i32,
+    rook_magics: [64]u64,
+    bishop_magics: [64]u64,
+    rook_index_bits: [64]i32,
+    bishop_index_bits: [64]i32,
+    rook_tables: [64]MagicTable,
+    bishop_tables: [64]MagicTable,
+    rook_moves: [64]u64,
+    bishop_moves: [64]u64,
+    pawn_attacks: [64][2]u64,
+    left_pawn_attacks: [64][2]u64,
+    right_pawn_attacks: [64][2]u64,
+    pawn_advances: [64][2]u64,
+    knight_attacks: [64]u64,
+    king_moves: [64]u64,
+    directional_moves: [64][8]u64,
+    direction_between: [64][64]i32,
+    rank_masks: [8]u64,
+
+    attacked_squares: u64,
+    checkers: u64,
+    num_checkers: i32,
+    check_mask: u64,
+    pin_rays: [64]u64,
+    moves_buffer: [256]i32,
+    moves_generated: i64,
+
+    piece_values: [6]i32,
+    square_values: [6][2][64]i32,
+
+    tt: [65536]TTEntry,
+    positions_searched: i32,
+    best_move: i32,
+
+    last_move: i32,
+    last_game_state: i32,
+    last_capture: i32
+}
+
+struct Random {
+    state: [31]u32,
+    front: i32,
+    back: i32
+}
+
+struct Reader {
+    fd: i32,
+    buffer: *[]u8,
+    length: i64,
+    position: i64
+}
+
+struct Args {
+    text: [64][257]u8,
+    count: i32
+}
+
+struct KeyValuePair {
+    key: [33]u8,
+    value: [33]u8
+}
+
+fn print(str: *[]u8) -> void {
+    let i32 i = 0;
+    while (*str)[i] != '\0' {
+        putchar((*str)[i]);
+        i = i + 1;
+    };
+}
+
+fn print_u64(n: u64) -> void {
+    if n > 9u64 {
+        print_u64(n / 10u64);
+    };
+    putchar('0' + (n % 10u64) as u8);
+}
+
+fn print_i64(n: i64) -> void {
+    if n < 0i64 {
+        putchar('-');
+        print_u64((-n) as u64);
+    } else {
+        print_u64(n as u64);
+    };
+}
+
+fn print_int(n: i32) -> void {
+    print_i64(n as i64);
+}
+
+fn print_f64(n: f64) -> void {
+    let u64 millionths = (n * 1000000.0f64 + 0.5f64) as u64;
+    print_u64(millionths / 1000000u64);
+    putchar('.');
+    let u64 place = 100000u64;
+    while place > 0u64 {
+        putchar('0' + (millionths / place % 10u64) as u8);
+        place = place / 10u64;
+    };
+}
+
+fn str_len(str: *[]u8) -> i32 {
+    let i32 len = 0;
+    while (*str)[len] != '\0' {
+        len = len + 1;
+    };
+    result len;
+}
+
+fn str_eq(a: *[]u8, b: *[]u8) -> bool {
+    let i32 i = 0;
+    while (*a)[i] == (*b)[i] {
+        if (*a)[i] == '\0' {
+            result!! true;
+        };
+        i = i + 1;
+    };
+    result false;
+}
+
+fn is_digit(c: u8) -> bool {
+    result c >= '0' and c <= '9';
+}
+
+fn parse_int(str: *[]u8) -> i32 {
+    let i32 i = 0;
+    let bool negative = (*str)[0] == '-';
+    if negative {
+        i = 1;
+    };
+    let i32 n = 0;
+    while is_digit((*str)[i]) {
+        n = n * 10 + ((*str)[i] - '0') as i32;
+        i = i + 1;
+    };
+    result if negative { result -n; } else { result n; };
+}
+
+fn abs(n: i32) -> i32 {
+    result if n < 0 { result -n; } else { result n; };
+}
+
+fn reader_open(reader: *Reader, path: *[]u8, flags: i32) -> bool {
+    (*reader).fd = open(path, flags, 0);
+    (*reader).length = 0i64;
+    (*reader).position = 0i64;
+    if (*reader).fd < 0 {
+        result! false;
+    };
+    (*reader).buffer = malloc(65536i64);
+    result true;
+}
+
+fn reader_close(reader: *Reader) -> void {
+    close((*reader).fd);
+    free((*reader).buffer);
+}
+
+fn next_char(reader: *Reader) -> i32 {
+    if (*reader).position == (*reader).length {
+        (*reader).position = 0i64;
+        (*reader).length = read((*reader).fd, (*reader).buffer, 65536i64);
+        if (*reader).length <= 0i64 {
+            (*reader).length = 0i64;
+            result!! -1;
+        };
+    };
+    let u8 c = (*(*reader).buffer)[(*reader).position];
+    (*reader).position = (*reader).position + 1i64;
+    result c as i32;
+}
+
+fn centiseconds() -> i64 {
+    let Reader uptime;
+    if !reader_open(&uptime, "/proc/uptime" as *[]u8, 0) {
+        result! 0i64;
+    };
+    let i64 time = 0i64;
+    let i32 c = next_char(&uptime);
+    while c != -1 and c != ' ' as i32 {
+        if c != '.' as i32 {
+            time = time * 10i64 + (c - '0' as i32) as i64;
+        };
+        c = next_char(&uptime);
+    };
+    reader_close(&uptime);
+    result time;
+}
+
+fn clear_log() -> void {
+    let i32 fd = open("Log/log.txt" as *[]u8, 577, 420);
+    if fd >= 0 {
+        close(fd);
+    };
+}
+
+fn log_print(str: *[]u8) -> void {
+    let i32 fd = open("Log/log.txt" as *[]u8, 1089, 420);
+    if fd >= 0 {
+        write(fd, str, str_len(str) as i64);
+        close(fd);
+    };
+}
+
+fn bit(square: i32) -> u64 {
+    result 1u64 << (square as u64);
+}
+
+fn has_bit(bitboard: u64, square: i32) -> bool {
+    result ((bitboard >> (square as u64)) & 1u64) != 0u64;
+}
+
+fn pop_count(bitboard: u64) -> i32 {
+    let u64 n = bitboard - ((bitboard >> 1u64) & 0x5555555555555555u64);
+    n = (n & 0x3333333333333333u64) + ((n >> 2u64) & 0x3333333333333333u64);
+    n = (n + (n >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    result ((n * 0x0101010101010101u64) >> 56u64) as i32;
+}
+
+fn get_lsb(g: *Carlsim, bitboard: u64) -> i32 {
+    result (*g).bit_index[((bitboard & (~bitboard + 1u64)) * 0x03f79d71b4cb0a89u64) >> 58u64];
+}
+
+fn pop_lsb(g: *Carlsim, bitboard: *u64) -> i32 {
+    let u64 value = *bitboard;
+    *bitboard = value & (value - 1u64);
+    result get_lsb(g, value);
+}
+
+fn print_bitboard(bitboard: u64) -> void {
+    let i32 rank = 7;
+    while rank >= 0 {
+        let i32 file = 0;
+        while file < 8 {
+            print(if has_bit(bitboard, rank * 8 + file) {
+                result "1 " as *[]u8;
+            } else {
+                result ". " as *[]u8;
+            });
+            file = file + 1;
+        };
+        putchar('\n');
+        rank = rank - 1;
+    };
+    putchar('\n');
+}
+
+fn turn_of(g: *Carlsim) -> i32 {
+    result ((*g).game_state >> 8) & 1;
+}
+
+fn has_castle_right(g: *Carlsim, castle: i32) -> bool {
+    result ((*g).game_state & castle) == castle;
+}
+
+fn get_ep_file(g: *Carlsim) -> i32 {
+    result (((*g).game_state >> 4) & 0xF) - 1;
+}
+
+fn set_ep_file(g: *Carlsim, file: i32) -> void {
+    (*g).game_state = ((*g).game_state & 0xFF0F) | ((file + 1) << 4);
+}
+
+fn halfmove_counter(g: *Carlsim) -> i32 {
+    result (*g).game_state >> 9;
+}
+
+fn set_halfmove_counter(g: *Carlsim, counter: i32) -> void {
+    (*g).game_state = ((*g).game_state & 0x1FF) | ((counter & 0x7F) << 9);
+}
+
+fn remove_castle_right(g: *Carlsim, castle: i32) -> void {
+    (*g).game_state = (*g).game_state & ~castle;
+}
+
+fn move_origin(move: i32) -> i32 {
+    result move & 0x3F;
+}
+
+fn move_dest(move: i32) -> i32 {
+    result (move >> 6) & 0x3F;
+}
+
+fn move_special(move: i32) -> i32 {
+    result move & 0xF000;
+}
+
+fn is_promotion(move: i32) -> bool {
+    result (move & 0x8000) != 0;
+}
+
+fn create_move(origin: i32, dest: i32, special: i32) -> i32 {
+    result (origin | (dest << 6) | special) & 0xFFFF;
+}
+
+fn random_init(random: *Random) -> void {
+    let i64 value = 1i64;
+    (*random).state[0] = 1u32;
+    let i32 i = 1;
+    while i < 31 {
+        value = value * 16807i64 % 2147483647i64;
+        (*random).state[i] = value as u32;
+        i = i + 1;
+    };
+    (*random).front = 3;
+    (*random).back = 0;
+    i = 0;
+    while i < 310 {
+        random_next(random);
+        i = i + 1;
+    };
+}
+
+fn random_next(random: *Random) -> u64 {
+    let *u32 value = &(*random).state[(*random).front];
+    *value = *value + (*random).state[(*random).back];
+    (*random).front = ((*random).front + 1) % 31;
+    (*random).back = ((*random).back + 1) % 31;
+    result (*value >> 1u32) as u64;
+}
+
+fn random_key(random: *Random) -> u64 {
+    random_next(random);
+    result random_next(random);
+}
+
+fn init_zobrist(g: *Carlsim) -> void {
+    let Random random;
+    random_init(&random);
+    let i32 piece = 0;
+    while piece < 12 {
+        let i32 square = 0;
+        while square < 64 {
+            (*g).piece_square_keys[piece][square] = random_key(&random);
+            square = square + 1;
+        };
+        piece = piece + 1;
+    };
+    (*g).black_to_move_key = random_key(&random);
+    let i32 i = 0;
+    while i < 16 {
+        (*g).castle_keys[i] = random_key(&random);
+        i = i + 1;
+    };
+    i = 0;
+    while i < 8 {
+        (*g).ep_file_keys[i] = random_key(&random);
+        i = i + 1;
+    };
+}
+
+fn hash_game_state(g: *Carlsim, key: u64) -> u64 {
+    let i32 ep_file = get_ep_file(g);
+    if ep_file >= 0 {
+        key = key ^ (*g).ep_file_keys[ep_file];
+    };
+    key = key ^ (*g).castle_keys[(*g).game_state & 0xF];
+    if turn_of(g) == 1 {
+        key = key ^ (*g).black_to_move_key;
+    };
+    result key;
+}
+
+fn compute_zobrist(g: *Carlsim) -> u64 {
+    let u64 key = 0u64;
+    let i32 square = 0;
+    while square < 64 {
+        if (*g).codes[square] != 255 {
+            key = key ^ (*g).piece_square_keys[(*g).codes[square]][square];
+        };
+        square = square + 1;
+    };
+    result hash_game_state(g, key);
+}
+
+fn piece_from_char(c: u8) -> i32 {
+    let i32 color = if c >= 'a' { result 1; } else { result 0; };
+    let u8 lower = if c >= 'a' { result c; } else { result c + 32u8; };
+    result color | if lower == 'n' {
+        result 2;
+    } else if lower == 'b' {
+        result 4;
+    } else if lower == 'r' {
+        result 6;
+    } else if lower == 'q' {
+        result 8;
+    } else if lower == 'k' {
+        result 10;
+    } else {
+        result 0;
+    };
+}
+
+fn piece_to_char(piece: i32) -> u8 {
+    result if piece == 255 {
+        result '-';
+    } else {
+        result (*"PpNnBbRrQqKk")[piece];
+    };
+}
+
+fn clear_square(g: *Carlsim, square: i32) -> void {
+    let i32 piece = (*g).codes[square];
+    if piece == 255 {
+        result! {};
+    };
+    let u64 mask = ~bit(square);
+    (*g).occupied = (*g).occupied & mask;
+    let *u64 pieces = &(*g).pieces[piece >> 1][piece & 1];
+    *pieces = *pieces & mask;
+    let *u64 color = &(*g).colors[piece & 1];
+    *color = *color & mask;
+    (*g).zobrist = (*g).zobrist ^ (*g).piece_square_keys[piece][square];
+    (*g).codes[square] = 255;
+}
+
+fn set_square(g: *Carlsim, square: i32, piece: i32) -> void {
+    clear_square(g, square);
+    if piece == 255 {
+        result! {};
+    };
+    let u64 mask = bit(square);
+    (*g).occupied = (*g).occupied | mask;
+    let *u64 pieces = &(*g).pieces[piece >> 1][piece & 1];
+    *pieces = *pieces | mask;
+    let *u64 color = &(*g).colors[piece & 1];
+    *color = *color | mask;
+    (*g).codes[square] = piece;
+    (*g).zobrist = (*g).zobrist ^ (*g).piece_square_keys[piece][square];
+}
+
+fn print_board(g: *Carlsim) -> void {
+    putchar(27u8);
+    print("[1;1H" as *[]u8);
+    putchar(27u8);
+    print("[2J" as *[]u8);
+    let i32 row = 0;
+    while row < 8 {
+        let i32 rank = if (*g).flipped { result row; } else { result 7 - row; };
+        print("    +---+---+---+---+---+---+---+---+\n(" as *[]u8);
+        print_int(rank + 1);
+        print(") " as *[]u8);
+        let i32 column = 0;
+        while column < 8 {
+            let i32 file = if (*g).flipped { result 7 - column; } else { result column; };
+            print("| " as *[]u8);
+            putchar(piece_to_char((*g).codes[rank * 8 + file]));
+            putchar(' ');
+            column = column + 1;
+        };
+        print("|\n" as *[]u8);
+        row = row + 1;
+    };
+    print("    +---+---+---+---+---+---+---+---+\n" as *[]u8);
+    print(if (*g).flipped {
+        result "     (h) (g) (f) (e) (d) (c) (b) (a)\n\n" as *[]u8;
+    } else {
+        result "     (a) (b) (c) (d) (e) (f) (g) (h)\n\n" as *[]u8;
+    });
+}
+
+fn print_castle_right(g: *Carlsim, label: *[]u8, castle: i32) -> void {
+    print(label);
+    print_int(if has_castle_right(g, castle) { result 1; } else { result 0; });
+    print(" \n" as *[]u8);
+}
+
+fn print_info(g: *Carlsim) -> void {
+    print(if turn_of(g) == 0 {
+        result "\nWhite to move\n" as *[]u8;
+    } else {
+        result "\nBlack to move\n" as *[]u8;
+    });
+    print_castle_right(g, "BlackKCastleRight: " as *[]u8, 8);
+    print_castle_right(g, "BlackQCastleRight: " as *[]u8, 4);
+    print_castle_right(g, "WhiteKCastleRight: " as *[]u8, 2);
+    print_castle_right(g, "WhiteQCastleRight: " as *[]u8, 1);
+    print("En Passant File: " as *[]u8);
+    print_int(get_ep_file(g));
+    print(" \nHalf Move Clock: " as *[]u8);
+    print_int(halfmove_counter(g));
+    print(" \n" as *[]u8);
+}
+
+fn print_fen(g: *Carlsim) -> void {
+    let i32 rank = 7;
+    while rank >= 0 {
+        let i32 file = 0;
+        let i32 skipped = 0;
+        while file < 8 {
+            let i32 piece = (*g).codes[rank * 8 + file];
+            if piece == 255 {
+                skipped = skipped + 1;
+            } else {
+                if skipped != 0 {
+                    print_int(skipped);
+                    skipped = 0;
+                };
+                putchar(piece_to_char(piece));
+            };
+            file = file + 1;
+        };
+        if skipped != 0 {
+            print_int(skipped);
+        };
+        if rank != 0 {
+            putchar('/');
+        };
+        rank = rank - 1;
+    };
+    print(if turn_of(g) == 0 { result " w " as *[]u8; } else { result " b " as *[]u8; });
+    if has_castle_right(g, 2) { putchar('K'); };
+    if has_castle_right(g, 1) { putchar('Q'); };
+    if has_castle_right(g, 8) { putchar('k'); };
+    if has_castle_right(g, 4) { putchar('q'); };
+    if ((*g).game_state & 0xF) == 0 { putchar('-'); };
+    putchar(' ');
+    let i32 ep_file = get_ep_file(g);
+    if ep_file >= 0 {
+        putchar('a' + ep_file as u8);
+        putchar(if turn_of(g) == 0 { result '6'; } else { result '3'; });
+    } else {
+        putchar('-');
+    };
+    putchar(' ');
+    print_int(halfmove_counter(g));
+    print(" 0" as *[]u8);
+}
+
+fn skip_space(str: *[]u8, i: i32) -> i32 {
+    while (*str)[i] == ' ' {
+        i = i + 1;
+    };
+    result i;
+}
+
+fn in_field(c: u8) -> bool {
+    result c != ' ' and c != '\0';
+}
+
+fn load_fen(g: *Carlsim, fen: *[]u8) -> void {
+    let i32 i = 0;
+    while i < 64 {
+        (*g).codes[i] = 255;
+        i = i + 1;
+    };
+    i = 0;
+    while i < 6 {
+        (*g).pieces[i][0] = 0u64;
+        (*g).pieces[i][1] = 0u64;
+        i = i + 1;
+    };
+    (*g).game_state = 0;
+    (*g).occupied = 0u64;
+    (*g).colors[0] = 0u64;
+    (*g).colors[1] = 0u64;
+
+    let i32 rank = 7;
+    let i32 file = 0;
+    i = 0;
+    while in_field((*fen)[i]) {
+        let u8 c = (*fen)[i];
+        if c == '/' {
+            rank = rank - 1;
+            file = 0;
+        } else if is_digit(c) {
+            file = file + (c - '0') as i32;
+        } else {
+            if rank >= 0 and file < 8 {
+                set_square(g, rank * 8 + file, piece_from_char(c));
+            };
+            file = file + 1;
+        };
+        i = i + 1;
+    };
+
+    i = skip_space(fen, i);
+    if (*fen)[i] == 'b' {
+        (*g).game_state = 0x100;
+    };
+    while in_field((*fen)[i]) {
+        i = i + 1;
+    };
+
+    i = skip_space(fen, i);
+    while in_field((*fen)[i]) {
+        let u8 c = (*fen)[i];
+        (*g).game_state = (*g).game_state | if c == 'Q' {
+            result 1;
+        } else if c == 'K' {
+            result 2;
+        } else if c == 'q' {
+            result 4;
+        } else if c == 'k' {
+            result 8;
+        } else {
+            result 0;
+        };
+        i = i + 1;
+    };
+
+    i = skip_space(fen, i);
+    if (*fen)[i] >= 'a' and (*fen)[i] <= 'h' {
+        set_ep_file(g, ((*fen)[i] - 'a') as i32);
+    };
+    while in_field((*fen)[i]) {
+        i = i + 1;
+    };
+
+    i = skip_space(fen, i);
+    let i32 counter = 0;
+    while is_digit((*fen)[i]) {
+        counter = counter * 10 + ((*fen)[i] - '0') as i32;
+        i = i + 1;
+    };
+    set_halfmove_counter(g, counter);
+    (*g).zobrist = compute_zobrist(g);
+}
+
+fn load_start_position(g: *Carlsim) -> void {
+    load_fen(g, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" as *[]u8);
+}
+
+fn square_from_str(str: *[]u8, start: i32) -> i32 {
+    result ((*str)[start + 1] as i32 - '1' as i32) * 8 + (*str)[start] as i32 - 'a' as i32;
+}
+
+fn in_bounds(rank: i32, file: i32) -> bool {
+    result rank >= 0 and rank < 8 and file >= 0 and file < 8;
+}
+
+fn add_move(bitboard: *u64, rank: i32, file: i32) -> void {
+    if in_bounds(rank, file) {
+        *bitboard = *bitboard | bit(rank * 8 + file);
+    };
+}
+
+fn sliding_moves(g: *Carlsim, square: i32, first_direction: i32, blockers: u64) -> u64 {
+    let u64 moves = 0u64;
+    let i32 direction = first_direction;
+    while direction < 8 {
+        let i32 rank = square / 8 + (*g).direction_offsets[direction][0];
+        let i32 file = square % 8 + (*g).direction_offsets[direction][1];
+        while in_bounds(rank, file) {
+            add_move(&moves, rank, file);
+            if has_bit(blockers, rank * 8 + file) {
+                result! {};
+            };
+            rank = rank + (*g).direction_offsets[direction][0];
+            file = file + (*g).direction_offsets[direction][1];
+        };
+        direction = direction + 2;
+    };
+    result moves;
+}
+
+fn magic_lookup(table: *MagicTable, blockers: u64) -> u64 {
+    result (*(*table).items)[(blockers * (*table).magic) >> (*table).shift];
+}
+
+fn init_magic_table(g: *Carlsim, table: *MagicTable, square: i32, first_direction: i32, bits: i32, magic: u64) -> u64 {
+    (*table).shift = (64 - bits) as u64;
+    (*table).magic = magic;
+    (*table).items = malloc(8i64 << (bits as i64)) as u64 as *[]u64;
+    let i32 i = 0;
+    while i < 1 << bits {
+        (*(*table).items)[i] = 0u64;
+        i = i + 1;
+    };
+
+    let u64 mask = 0u64;
+    let i32 direction = first_direction;
+    while direction < 8 {
+        let i32 rank_step = (*g).direction_offsets[direction][0];
+        let i32 file_step = (*g).direction_offsets[direction][1];
+        let i32 rank = square / 8 + rank_step;
+        let i32 file = square % 8 + file_step;
+        let u64 ray = 0u64;
+        while in_bounds(rank + rank_step, file + file_step) {
+            add_move(&ray, rank, file);
+            rank = rank + rank_step;
+            file = file + file_step;
+        };
+        (*g).directional_moves[square][direction] = ray;
+        mask = mask | ray;
+        direction = direction + 2;
+    };
+
+    let u64 blockers = 0u64;
+    loop {
+        (*(*table).items)[(blockers * magic) >> (*table).shift] = sliding_moves(g, square, first_direction, blockers);
+        blockers = (blockers - mask) & mask;
+        if blockers == 0u64 {
+            result! {};
+        };
+    };
+    result mask;
+}
+
+fn direction_from(rank_step: i32, file_step: i32) -> i32 {
+    result if file_step == 0 {
+        result if rank_step > 0 { result 0; } else if rank_step < 0 { result 4; } else { result 8; };
+    } else if rank_step == 0 {
+        result if file_step > 0 { result 2; } else { result 6; };
+    } else if abs(rank_step) != abs(file_step) {
+        result 8;
+    } else if rank_step > 0 {
+        result if file_step > 0 { result 1; } else { result 7; };
+    } else {
+        result if file_step > 0 { result 3; } else { result 5; };
+    };
+}
+
+fn init_move_generator(g: *Carlsim) -> void {
+    let i32 square = 0;
+    while square < 64 {
+        (*g).bit_index[(0x03f79d71b4cb0a89u64 << (square as u64)) >> 58u64] = square;
+        square = square + 1;
+    };
+
+    square = 0;
+    while square < 64 {
+        let i32 rank = square / 8;
+        let i32 file = square % 8;
+        (*g).rank_masks[rank] = 255u64 << ((rank * 8) as u64);
+
+        let i32 dest = 0;
+        while dest < 64 {
+            (*g).direction_between[square][dest] = direction_from(dest / 8 - rank, dest % 8 - file);
+            dest = dest + 1;
+        };
+
+        let i32 color = 0;
+        while color < 2 {
+            let i32 forward = rank + 1 - 2 * color;
+            let u64 left = 0u64;
+            let u64 right = 0u64;
+            let u64 advance = 0u64;
+            add_move(&left, forward, file - 1);
+            add_move(&right, forward, file + 1);
+            add_move(&advance, forward, file);
+            (*g).pawn_attacks[square][color] = left | right;
+            (*g).left_pawn_attacks[square][color] = left;
+            (*g).right_pawn_attacks[square][color] = right;
+            (*g).pawn_advances[square][color] = advance;
+            color = color + 1;
+        };
+
+        let u64 knight = 0u64;
+        let u64 king = 0u64;
+        let i32 rank_step = -2;
+        while rank_step <= 2 {
+            let i32 file_step = -2;
+            while file_step <= 2 {
+                if rank_step * rank_step + file_step * file_step == 5 {
+                    add_move(&knight, rank + rank_step, file + file_step);
+                } else if (rank_step != 0 or file_step != 0) and abs(rank_step) < 2 and abs(file_step) < 2 {
+                    add_move(&king, rank + rank_step, file + file_step);
+                };
+                file_step = file_step + 1;
+            };
+            rank_step = rank_step + 1;
+        };
+        (*g).knight_attacks[square] = knight;
+        (*g).king_moves[square] = king;
+
+        (*g).bishop_moves[square] = init_magic_table(g, &(*g).bishop_tables[square], square, 1, (*g).bishop_index_bits[square], (*g).bishop_magics[square]);
+        (*g).rook_moves[square] = init_magic_table(g, &(*g).rook_tables[square], square, 0, (*g).rook_index_bits[square], (*g).rook_magics[square]);
+        square = square + 1;
+    };
+}
+
+fn bishop_attacks(g: *Carlsim, square: i32, occupied: u64) -> u64 {
+    result magic_lookup(&(*g).bishop_tables[square], (*g).bishop_moves[square] & occupied);
+}
+
+fn rook_attacks(g: *Carlsim, square: i32, occupied: u64) -> u64 {
+    result magic_lookup(&(*g).rook_tables[square], (*g).rook_moves[square] & occupied);
+}
+
+fn append_moves(g: *Carlsim, moves: *[]i32, count: i32, origin: i32, dests: u64) -> i32 {
+    while dests != 0u64 {
+        (*moves)[count] = origin | (pop_lsb(g, &dests) << 6);
+        count = count + 1;
+    };
+    result count;
+}
+
+fn append_pawn_moves(g: *Carlsim, moves: *[]i32, count: i32, origin: i32, dests: u64) -> i32 {
+    while dests != 0u64 {
+        let i32 dest = pop_lsb(g, &dests);
+        if dest < 8 or dest >= 56 {
+            let i32 special = 0x8000;
+            while special <= 0xB000 {
+                (*moves)[count] = create_move(origin, dest, special);
+                count = count + 1;
+                special = special + 0x1000;
+            };
+        } else {
+            (*moves)[count] = origin | (dest << 6);
+            count = count + 1;
+        };
+    };
+    result count;
+}
+
+fn append_castles(g: *Carlsim, moves: *[]i32, count: i32, turn: i32, king_square: i32) -> i32 {
+    let u64 blocked = ((*g).attacked_squares | (*g).occupied) ^ (*g).pieces[5][turn];
+    let i32 corner = 56 * turn;
+    let u64 shift = corner as u64;
+    if has_castle_right(g, 2 << (2 * turn)) and (blocked & (0x70u64 << shift)) == 0u64 and (*g).codes[corner + 6] == 255 {
+        (*moves)[count] = create_move(king_square, king_square + 2, 0x2000);
+        count = count + 1;
+    };
+    if has_castle_right(g, 1 << (2 * turn)) and (blocked & (0x1Cu64 << shift)) == 0u64 and (*g).codes[corner + 1] == 255 {
+        (*moves)[count] = create_move(king_square, king_square - 2, 0x3000);
+        count = count + 1;
+    };
+    result count;
+}
+
+fn pawn_dests(g: *Carlsim, square: i32, turn: i32) -> u64 {
+    let u64 empty = ~(*g).occupied;
+    let u64 dests = ((*g).pawn_attacks[square][turn] & (*g).colors[1 - turn]) | ((*g).pawn_advances[square][turn] & empty);
+    let i32 push = 8 - 16 * turn;
+    if square / 8 == 1 + turn * 5 and !has_bit((*g).occupied, square + push) {
+        dests = dests | (empty & bit(square + 2 * push));
+    };
+    result dests;
+}
+
+fn capture_mask(g: *Carlsim, turn: i32, gen_type: i32) -> u64 {
+    result if gen_type == 1 {
+        result (*g).colors[1 - turn];
+    } else if gen_type == 2 {
+        result ~(*g).colors[1 - turn];
+    } else {
+        result ~0u64;
+    };
+}
+
+fn ep_dest(g: *Carlsim, square: i32, turn: i32) -> u64 {
+    let i32 ep_file = get_ep_file(g);
+    result if ep_file < 0 or square / 8 != 4 - turn {
+        result 0u64;
+    } else if square % 8 + 1 == ep_file {
+        result (*g).right_pawn_attacks[square][turn];
+    } else if square % 8 - 1 == ep_file {
+        result (*g).left_pawn_attacks[square][turn];
+    } else {
+        result 0u64;
+    };
+}
+
+fn generate_pseudo_legal_moves(g: *Carlsim, moves: *[]i32, gen_type: i32) -> i32 {
+    let i32 turn = turn_of(g);
+    let i32 king_square = get_lsb(g, (*g).pieces[5][turn]);
+    (*g).mate_status = 0;
+    let u64 allowed = capture_mask(g, turn, gen_type) & ~(*g).colors[turn];
+    let i32 count = append_moves(g, moves, 0, king_square, (*g).king_moves[king_square] & allowed);
+
+    let u64 pawns = (*g).pieces[0][turn];
+    while pawns != 0u64 {
+        let i32 square = pop_lsb(g, &pawns);
+        let u64 ep = ep_dest(g, square, turn);
+        if ep != 0u64 {
+            (*moves)[count] = create_move(square, get_lsb(g, ep), 0x5000);
+            count = count + 1;
+        };
+        count = append_pawn_moves(g, moves, count, square, pawn_dests(g, square, turn) & allowed);
+    };
+
+    let u64 knights = (*g).pieces[1][turn];
+    while knights != 0u64 {
+        let i32 square = pop_lsb(g, &knights);
+        count = append_moves(g, moves, count, square, (*g).knight_attacks[square] & allowed);
+    };
+
+    let u64 diagonals = (*g).pieces[2][turn] | (*g).pieces[4][turn];
+    while diagonals != 0u64 {
+        let i32 square = pop_lsb(g, &diagonals);
+        count = append_moves(g, moves, count, square, bishop_attacks(g, square, (*g).occupied) & allowed);
+    };
+
+    let u64 sliders = (*g).pieces[3][turn] | (*g).pieces[4][turn];
+    while sliders != 0u64 {
+        let i32 square = pop_lsb(g, &sliders);
+        count = append_moves(g, moves, count, square, rook_attacks(g, square, (*g).occupied) & allowed);
+    };
+
+    if (*g).checkers == 0u64 and gen_type != 1 {
+        count = append_castles(g, moves, count, turn, king_square);
+    };
+    result count;
+}
+
+fn scan_slider(g: *Carlsim, table: *MagicTable, mask: u64, square: i32, king: u64, king_square: i32) -> void {
+    let u64 attacks = magic_lookup(table, mask & (*g).occupied & ~king);
+    (*g).attacked_squares = (*g).attacked_squares | attacks;
+    let i32 direction = (*g).direction_between[square][king_square];
+    if direction == 8 {
+        result! {};
+    };
+    let u64 ray = (*g).directional_moves[square][direction];
+    let u64 to_king = ray & magic_lookup(table, king & ray) & ~king;
+    let u64 guards = (*g).occupied & to_king;
+    if (attacks & king) != 0u64 {
+        (*g).check_mask = to_king | bit(square);
+    } else if guards != 0u64 and (guards & (guards - 1u64)) == 0u64 {
+        (*g).pin_rays[get_lsb(g, guards)] = to_king | bit(square);
+    };
+}
+
+fn ep_keeps_king_safe(g: *Carlsim, square: i32, turn: i32) -> bool {
+    let u64 rank_mask = (*g).rank_masks[square / 8];
+    let u64 king = (*g).pieces[5][turn];
+    if (king & rank_mask) == 0u64 {
+        result! true;
+    };
+    let i32 king_square = get_lsb(g, king);
+    let u64 sliders = ((*g).pieces[3][1 - turn] | (*g).pieces[4][1 - turn]) & rank_mask;
+    while sliders != 0u64 {
+        let i32 slider = pop_lsb(g, &sliders);
+        let u64 ray = (*g).directional_moves[slider][(*g).direction_between[slider][king_square]];
+        let u64 to_king = ray & magic_lookup(&(*g).rook_tables[slider], king & ray) & ~king;
+        if !has_bit(to_king, square) {
+            result!! true;
+        };
+        if pop_count((*g).occupied & to_king) == 2 {
+            result!! false;
+        };
+    };
+    result true;
+}
+
+fn generate_legal_moves(g: *Carlsim, moves: *[]i32, gen_type: i32) -> i32 {
+    let i32 turn = turn_of(g);
+    let i32 opponent = 1 - turn;
+    let u64 king = (*g).pieces[5][turn];
+    let i32 king_square = get_lsb(g, king);
+    let u64 occupied = (*g).occupied;
+    (*g).mate_status = 0;
+    (*g).num_checkers = 0;
+    (*g).checkers = 0u64;
+    (*g).check_mask = 0u64;
+    let i32 i = 0;
+    while i < 64 {
+        (*g).pin_rays[i] = ~0u64;
+        i = i + 1;
+    };
+
+    let u64 attacked = 0u64;
+    let u64 knights = (*g).pieces[1][opponent];
+    while knights != 0u64 {
+        attacked = attacked | (*g).knight_attacks[pop_lsb(g, &knights)];
+    };
+    let u64 pawns = (*g).pieces[0][opponent];
+    while pawns != 0u64 {
+        attacked = attacked | (*g).pawn_attacks[pop_lsb(g, &pawns)][opponent];
+    };
+    (*g).attacked_squares = attacked;
+    let u64 enemy_diagonals = (*g).pieces[2][opponent] | (*g).pieces[4][opponent];
+    let u64 diagonals = enemy_diagonals;
+    while diagonals != 0u64 {
+        let i32 square = pop_lsb(g, &diagonals);
+        scan_slider(g, &(*g).bishop_tables[square], (*g).bishop_moves[square], square, king, king_square);
+    };
+    let u64 enemy_sliders = (*g).pieces[3][opponent] | (*g).pieces[4][opponent];
+    let u64 sliders = enemy_sliders;
+    while sliders != 0u64 {
+        let i32 square = pop_lsb(g, &sliders);
+        scan_slider(g, &(*g).rook_tables[square], (*g).rook_moves[square], square, king, king_square);
+    };
+    (*g).attacked_squares = (*g).attacked_squares | (*g).king_moves[get_lsb(g, (*g).pieces[5][opponent])];
+
+    if has_bit((*g).attacked_squares, king_square) {
+        let u64 leapers = ((*g).pawn_attacks[king_square][turn] & (*g).pieces[0][opponent]) | ((*g).knight_attacks[king_square] & (*g).pieces[1][opponent]);
+        (*g).check_mask = (*g).check_mask | leapers;
+        (*g).checkers = leapers | (bishop_attacks(g, king_square, occupied) & enemy_diagonals) | (rook_attacks(g, king_square, occupied) & enemy_sliders);
+        (*g).num_checkers = pop_count((*g).checkers);
+    };
+    if (*g).num_checkers == 0 {
+        (*g).check_mask = ~0u64;
+    };
+
+    let u64 allowed = capture_mask(g, turn, gen_type) & ~(*g).colors[turn];
+    let i32 count = append_moves(g, moves, 0, king_square, (*g).king_moves[king_square] & allowed & ~(*g).attacked_squares);
+    if (*g).num_checkers == 2 {
+        if count == 0 {
+            (*g).mate_status = 2;
+        };
+        result! count;
+    };
+    let u64 check_mask = (*g).check_mask;
+    allowed = allowed & check_mask;
+
+    pawns = (*g).pieces[0][turn];
+    while pawns != 0u64 {
+        let i32 square = pop_lsb(g, &pawns);
+        let u64 ep = ep_dest(g, square, turn) & (*g).pin_rays[square];
+        if ep != 0u64 {
+            let i32 dest = get_lsb(g, ep);
+            let bool resolves_check = has_bit((*g).checkers, dest + 16 * turn - 8) or has_bit(check_mask, dest);
+            if resolves_check and ep_keeps_king_safe(g, square, turn) {
+                (*moves)[count] = create_move(square, dest, 0x5000);
+                count = count + 1;
+            };
+        };
+        count = append_pawn_moves(g, moves, count, square, pawn_dests(g, square, turn) & allowed & (*g).pin_rays[square]);
+    };
+
+    knights = (*g).pieces[1][turn];
+    while knights != 0u64 {
+        let i32 square = pop_lsb(g, &knights);
+        count = append_moves(g, moves, count, square, (*g).knight_attacks[square] & allowed & (*g).pin_rays[square]);
+    };
+
+    diagonals = (*g).pieces[2][turn] | (*g).pieces[4][turn];
+    while diagonals != 0u64 {
+        let i32 square = pop_lsb(g, &diagonals);
+        count = append_moves(g, moves, count, square, bishop_attacks(g, square, occupied) & allowed & (*g).pin_rays[square]);
+    };
+
+    sliders = (*g).pieces[3][turn] | (*g).pieces[4][turn];
+    while sliders != 0u64 {
+        let i32 square = pop_lsb(g, &sliders);
+        count = append_moves(g, moves, count, square, rook_attacks(g, square, occupied) & allowed & (*g).pin_rays[square]);
+    };
+
+    if (*g).checkers == 0u64 and gen_type != 1 {
+        count = append_castles(g, moves, count, turn, king_square);
+    };
+    if count == 0 {
+        (*g).mate_status = if (*g).num_checkers == 0 { result 1; } else { result 2; };
+    };
+    result count;
+}
+
+fn update_mate_status(g: *Carlsim) -> i32 {
+    result generate_legal_moves(g, &(*g).moves_buffer as *[]i32, 0);
+}
+
+fn in_check(g: *Carlsim, turn: i32) -> bool {
+    let i32 king_square = get_lsb(g, (*g).pieces[5][turn]);
+    let i32 opponent = 1 - turn;
+    let u64 queens = (*g).pieces[4][opponent];
+    let u64 checkers = (rook_attacks(g, king_square, (*g).occupied) & ((*g).pieces[3][opponent] | queens))
+        | (bishop_attacks(g, king_square, (*g).occupied) & ((*g).pieces[2][opponent] | queens))
+        | ((*g).knight_attacks[king_square] & (*g).pieces[1][opponent])
+        | ((*g).pawn_attacks[king_square][turn] & (*g).pieces[0][opponent]);
+    result checkers != 0u64;
+}
+
+fn move_castle_pieces(g: *Carlsim, special: i32, turn: i32, undo: bool) -> void {
+    let i32 corner = 56 * turn;
+    let bool kingside = special == 0x2000;
+    let i32 king_to = corner + if kingside { result 6; } else { result 2; };
+    let i32 rook_from = corner + if kingside { result 7; } else { result 0; };
+    let i32 rook_to = corner + if kingside { result 5; } else { result 3; };
+    if undo {
+        clear_square(g, king_to);
+        clear_square(g, rook_to);
+        set_square(g, corner + 4, 10 | turn);
+        set_square(g, rook_from, 6 | turn);
+    } else {
+        clear_square(g, corner + 4);
+        clear_square(g, rook_from);
+        set_square(g, king_to, 10 | turn);
+        set_square(g, rook_to, 6 | turn);
+    };
+}
+
+fn make_move(g: *Carlsim, move: i32) -> i32 {
+    if move == 0 {
+        result! 255;
+    };
+    let i32 special = move_special(move);
+    let i32 origin = move_origin(move);
+    let i32 dest = move_dest(move);
+    let i32 turn = turn_of(g);
+    let i32 piece = (*g).codes[origin];
+    let i32 capture = (*g).codes[dest];
+    let i32 new_ep_file = -1;
+    (*g).zobrist = hash_game_state(g, (*g).zobrist);
+
+    if special == 0x2000 or special == 0x3000 {
+        move_castle_pieces(g, special, turn, false);
+    } else if special == 0x5000 {
+        set_square(g, dest, piece);
+        clear_square(g, get_ep_file(g) + origin / 8 * 8);
+        clear_square(g, origin);
+        capture = 1 - turn;
+    } else if is_promotion(move) {
+        clear_square(g, origin);
+        set_square(g, dest, (((special >> 12) - 7) * 2) | turn);
+    } else {
+        if piece >> 1 == 0 and abs(origin - dest) == 16 {
+            new_ep_file = origin & 7;
+        };
+        set_square(g, dest, piece);
+        clear_square(g, origin);
+    };
+
+    let i32 revoked = 0;
+    if piece >> 1 == 5 { revoked = 3 << (2 * turn); };
+    if origin == 0 or dest == 0 { revoked = revoked | 1; };
+    if origin == 7 or dest == 7 { revoked = revoked | 2; };
+    if origin == 56 or dest == 56 { revoked = revoked | 4; };
+    if origin == 63 or dest == 63 { revoked = revoked | 8; };
+    remove_castle_right(g, revoked);
+    set_ep_file(g, new_ep_file);
+    (*g).game_state = (*g).game_state ^ 0x100;
+    (*g).zobrist = hash_game_state(g, (*g).zobrist);
+    set_halfmove_counter(g, if capture == 255 { result halfmove_counter(g) + 1; } else { result 0; });
+    result capture;
+}
+
+fn unmake_move(g: *Carlsim, move: i32, capture: i32, game_state: i32) -> void {
+    if move == 0 {
+        result! {};
+    };
+    (*g).zobrist = hash_game_state(g, (*g).zobrist);
+    (*g).game_state = game_state;
+    let i32 special = move_special(move);
+    let i32 origin = move_origin(move);
+    let i32 dest = move_dest(move);
+    let i32 turn = turn_of(g);
+
+    if special == 0x2000 or special == 0x3000 {
+        move_castle_pieces(g, special, turn, true);
+    } else if special == 0x5000 {
+        set_square(g, origin, (*g).codes[dest]);
+        set_square(g, get_ep_file(g) + origin / 8 * 8, capture);
+        clear_square(g, dest);
+    } else if is_promotion(move) {
+        set_square(g, dest, capture);
+        set_square(g, origin, turn);
+    } else {
+        set_square(g, origin, (*g).codes[dest]);
+        set_square(g, dest, capture);
+    };
+    (*g).zobrist = hash_game_state(g, (*g).zobrist);
+}
+
+fn compare_moves(a: i32, b: i32) -> bool {
+    if is_promotion(a) and move_special(a) != move_special(b) {
+        result! false;
+    };
+    result (a & 0xFFF) == (b & 0xFFF);
+}
+
+fn find_legal_move(move: i32, moves: *[]i32, count: i32) -> i32 {
+    let i32 i = 0;
+    result while i < count {
+        if compare_moves((*moves)[i], move) {
+            result! (*moves)[i];
+        };
+        i = i + 1;
+    } else {
+        result 0;
+    };
+}
+
+fn print_square(square: i32) -> void {
+    putchar('a' + (square % 8) as u8);
+    putchar('1' + (square / 8) as u8);
+}
+
+fn print_move(move: i32) -> void {
+    print_square(move_origin(move));
+    print_square(move_dest(move));
+    if is_promotion(move) {
+        putchar('=');
+        putchar((*"NBRQ")[(move_special(move) >> 12) - 8]);
+    };
+}
+
+fn print_moves(moves: *[]i32, count: i32) -> void {
+    let i32 i = 0;
+    while i < count {
+        print_move((*moves)[i]);
+        putchar('\n');
+        i = i + 1;
+    };
+    print("Count: " as *[]u8);
+    print_int(count);
+    putchar('\n');
+}
+
+fn promotion_from_char(c: u8) -> i32 {
+    result if c == 'N' {
+        result 0x8000;
+    } else if c == 'B' {
+        result 0x9000;
+    } else if c == 'R' {
+        result 0xA000;
+    } else if c == 'Q' {
+        result 0xB000;
+    } else {
+        result 0;
+    };
+}
+
+fn parse_pawn_move(str: *[]u8, len: i32, is_capture: bool, turn: i32, moves: *[]i32, count: i32) -> i32 {
+    let i32 back = 16 * turn - 8;
+    if is_capture {
+        let i32 dest = square_from_str(str, 2);
+        let i32 origin = (dest + back) / 8 * 8 + (*str)[0] as i32 - 'a' as i32;
+        let i32 special = if len > 5 { result promotion_from_char((*str)[5]); } else { result 0; };
+        result! find_legal_move(create_move(origin, dest, special), moves, count);
+    };
+    let i32 dest = square_from_str(str, 0);
+    if len == 2 {
+        let i32 single = find_legal_move(create_move(dest + back, dest, 0), moves, count);
+        result! if single != 0 {
+            result single;
+        } else {
+            result find_legal_move(create_move(dest + 2 * back, dest, 0), moves, count);
+        };
+    };
+    result find_legal_move(create_move(dest + back, dest, promotion_from_char((*str)[3])), moves, count);
+}
+
+fn parse_piece_move(g: *Carlsim, str: *[]u8, len: i32, is_capture: bool, piece: i32, moves: *[]i32, count: i32) -> i32 {
+    let i32 dest = square_from_str(str, len - 2);
+    let i32 rank = -1;
+    let i32 file = -1;
+    let i32 plain_len = if is_capture { result len - 1; } else { result len; };
+    if plain_len == 4 {
+        let u8 c = (*str)[1];
+        if c > '0' and c < '9' {
+            rank = (c - '1') as i32;
+        } else if c >= 'a' and c <= 'h' {
+            file = (c - 'a') as i32;
+        };
+    } else if plain_len == 5 {
+        file = (*str)[1] as i32 - 'a' as i32;
+        rank = (*str)[2] as i32 - '1' as i32;
+    };
+
+    let i32 parsed = 0;
+    let u64 candidates = (*g).pieces[piece >> 1][piece & 1];
+    while candidates != 0u64 {
+        let i32 square = pop_lsb(g, &candidates);
+        if (file == -1 or square % 8 == file) and (rank == -1 or square / 8 == rank) {
+            let i32 move = find_legal_move(create_move(square, dest, 0), moves, count);
+            if move != 0 {
+                parsed = move;
+            };
+        };
+    };
+    result parsed;
+}
+
+fn parse_algebraic_move(g: *Carlsim, str: *[]u8) -> i32 {
+    let [256]i32 buffer;
+    let *[]i32 moves = &buffer as *[]i32;
+    let i32 count = generate_legal_moves(g, moves, 0);
+    let i32 turn = turn_of(g);
+    let i32 king_home = 4 + 56 * turn;
+    if str_eq(str, "O-O-O" as *[]u8) or str_eq(str, "O-O-O+" as *[]u8) {
+        result! find_legal_move(create_move(king_home, king_home - 2, 0), moves, count);
+    };
+    if str_eq(str, "O-O" as *[]u8) or str_eq(str, "O-O+" as *[]u8) {
+        result! find_legal_move(create_move(king_home, king_home + 2, 0), moves, count);
+    };
+
+    let bool is_capture = false;
+    let i32 len = 0;
+    while (*str)[len] != '\0' and (*str)[len] != '+' and (*str)[len] != '#' {
+        if (*str)[len] == 'x' {
+            is_capture = true;
+        };
+        len = len + 1;
+    };
+    if len < 2 {
+        result! 0;
+    };
+    let u8 c = (*str)[0];
+    let bool is_piece = c == 'N' or c == 'B' or c == 'R' or c == 'Q' or c == 'K';
+    result if is_piece {
+        result parse_piece_move(g, str, len, is_capture, turn | (piece_from_char(c) & 0xE), moves, count);
+    } else {
+        result parse_pawn_move(str, len, is_capture, turn, moves, count);
+    };
+}
+
+fn parse_move(g: *Carlsim, str: *[]u8) -> i32 {
+    if str_len(str) < 4 {
+        result! 0;
+    };
+    let i32 special = if str_len(str) > 5 {
+        result promotion_from_char((*str)[5]);
+    } else {
+        result 0;
+    };
+    let i32 origin = square_from_str(str, 0);
+    let i32 dest = square_from_str(str, 2);
+    if origin < 0 or origin > 63 or dest < 0 or dest > 63 {
+        result! 0;
+    };
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    result find_legal_move(create_move(origin, dest, special), &moves as *[]i32, count);
+}
+
+fn tt_entry(g: *Carlsim) -> *TTEntry {
+    result &(*g).tt[(*g).zobrist % 65536u64];
+}
+
+fn tt_get_move(g: *Carlsim) -> i32 {
+    let *TTEntry entry = tt_entry(g);
+    result if (*entry).key == (*g).zobrist {
+        result (*entry).best_move;
+    } else {
+        result 0;
+    };
+}
+
+fn tt_store(g: *Carlsim, eval: i32, depth: i32, kind: i32, move: i32) -> void {
+    let *TTEntry entry = tt_entry(g);
+    (*entry).key = (*g).zobrist;
+    (*entry).best_move = move;
+    (*entry).eval = eval;
+    (*entry).depth = depth;
+    (*entry).kind = kind;
+}
+
+fn eval_move(g: *Carlsim, move: i32) -> i32 {
+    if move == tt_get_move(g) {
+        result! 65535;
+    };
+    let i32 turn = turn_of(g);
+    let i32 dest = move_dest(move);
+    let i32 piece = (*g).codes[move_origin(move)];
+    let i32 value = (*g).piece_values[piece >> 1];
+    let i32 eval = 0;
+    if piece >> 1 != 0 and ((*g).pawn_attacks[dest][turn] & (*g).pieces[0][1 - turn]) != 0u64 {
+        eval = eval - value;
+    };
+    if (*g).codes[dest] != 255 {
+        eval = eval + 10 * (*g).piece_values[(*g).codes[dest] >> 1] - value;
+    };
+    if is_promotion(move) {
+        eval = eval + (*g).piece_values[(move_special(move) >> 12) - 7];
+    };
+    result eval;
+}
+
+fn evaluate(g: *Carlsim) -> i32 {
+    update_mate_status(g);
+    let i32 turn = turn_of(g);
+    if (*g).mate_status == 1 {
+        result! 0;
+    };
+    if (*g).mate_status == 2 {
+        result! if turn == 0 { result -65535; } else { result 65535; };
+    };
+
+    let i32 eval = 0;
+    let i32 color = 0;
+    while color < 2 {
+        let i32 side = 0;
+        let i32 kind = 0;
+        while kind < 5 {
+            let u64 pieces = (*g).pieces[kind][color];
+            while pieces != 0u64 {
+                side = side + (*g).piece_values[kind] + (*g).square_values[kind][color][pop_lsb(g, &pieces)] * 3 / 2;
+            };
+            kind = kind + 1;
+        };
+        eval = eval + if color == 0 { result side; } else { result -side; };
+        eval = eval + 2 * (*g).square_values[5][color][get_lsb(g, (*g).pieces[5][color])];
+        color = color + 1;
+    };
+    result if turn == 0 { result eval; } else { result -eval; };
+}
+
+fn order_moves(g: *Carlsim, moves: *[]i32, count: i32) -> void {
+    let [256]i32 evals;
+    let i32 i = 0;
+    while i < count {
+        let i32 move = (*moves)[i];
+        let i32 eval = eval_move(g, move);
+        let i32 j = i;
+        while j > 0 and eval > evals[j - 1] {
+            evals[j] = evals[j - 1];
+            (*moves)[j] = (*moves)[j - 1];
+            j = j - 1;
+        };
+        evals[j] = eval;
+        (*moves)[j] = move;
+        i = i + 1;
+    };
+}
+
+fn quiescence(g: *Carlsim, alpha: i32, beta: i32) -> i32 {
+    (*g).positions_searched = (*g).positions_searched + 1;
+    let i32 eval = evaluate(g);
+    if eval >= beta {
+        result! beta;
+    };
+    if eval > alpha {
+        alpha = eval;
+    };
+
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    order_moves(g, &moves as *[]i32, count);
+    let i32 i = 0;
+    while i < count {
+        let i32 move = moves[i];
+        if move_special(move) == 0x5000 or (*g).codes[move_dest(move)] != 255 {
+            let i32 game_state = (*g).game_state;
+            let i32 capture = make_move(g, move);
+            eval = -quiescence(g, -beta, -alpha);
+            unmake_move(g, move, capture, game_state);
+            if eval >= beta {
+                result!!! beta;
+            };
+            if eval > alpha {
+                alpha = eval;
+            };
+        };
+        i = i + 1;
+    };
+    result alpha;
+}
+
+fn negamax(g: *Carlsim, depth: i32, alpha: i32, beta: i32, distance: i32) -> i32 {
+    if depth == 0 {
+        result! quiescence(g, alpha, beta);
+    };
+    let *TTEntry entry = tt_entry(g);
+    if distance > 0 and (*entry).key == (*g).zobrist and (*entry).depth >= depth {
+        result! (*entry).eval;
+    };
+
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    order_moves(g, &moves as *[]i32, count);
+    if (*g).mate_status == 2 {
+        result! -65535 / if distance > 0 { result distance; } else { result 1; };
+    };
+    if (*g).mate_status == 1 {
+        result! 0;
+    };
+
+    let i32 kind = 1;
+    let i32 best_move = 0;
+    let i32 i = 0;
+    while i < count {
+        let i32 game_state = (*g).game_state;
+        let i32 capture = make_move(g, moves[i]);
+        let i32 eval = -negamax(g, depth - 1, -beta, -alpha, distance + 1);
+        (*g).positions_searched = (*g).positions_searched + 1;
+        unmake_move(g, moves[i], capture, game_state);
+        if distance == 0 {
+            print("Searched move " as *[]u8);
+            print_int(i + 1);
+            putchar('/');
+            print_int(count);
+            putchar('\n');
+        };
+        if eval >= beta {
+            tt_store(g, eval, depth, 2, moves[i]);
+            result!! beta;
+        };
+        if eval > alpha {
+            kind = 0;
+            best_move = moves[i];
+            alpha = eval;
+            if distance == 0 {
+                (*g).best_move = best_move;
+            };
+        };
+        i = i + 1;
+    };
+    tt_store(g, alpha, depth, kind, best_move);
+    result alpha;
+}
+
+fn find_book_move(book: *Reader, key: u64) -> i32 {
+    result loop {
+        let u64 line_key = 0u64;
+        let i32 move = 0;
+        let i32 c = next_char(book);
+        while c >= '0' as i32 {
+            line_key = line_key * 10u64 + (c - '0' as i32) as u64;
+            c = next_char(book);
+        };
+        if c == ' ' as i32 {
+            c = next_char(book);
+        };
+        while c >= '0' as i32 {
+            move = move * 10 + c - '0' as i32;
+            c = next_char(book);
+        };
+        if c == -1 {
+            result! 0;
+        };
+        if line_key == key {
+            result! move;
+        };
+    };
+}
+
+fn get_book_move(g: *Carlsim) -> i32 {
+    let Reader book;
+    if !reader_open(&book, "Book/Book.txt" as *[]u8, 0) {
+        print("Couldn't open Book/Book.txt\n" as *[]u8);
+        result! 0;
+    };
+    print("Opened book\nKey: " as *[]u8);
+    print_u64((*g).zobrist);
+    putchar('\n');
+    let i32 move = find_book_move(&book, (*g).zobrist);
+    reader_close(&book);
+
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    result find_legal_move(move, &moves as *[]i32, count);
+}
+
+fn find_best_move(g: *Carlsim, depth: i32) -> i32 {
+    let i32 book_move = get_book_move(g);
+    (*g).positions_searched = 0;
+    if book_move != 0 {
+        print("Found position in book" as *[]u8);
+        result! book_move;
+    };
+    print("Starting search." as *[]u8);
+    let i64 start = centiseconds();
+    (*g).best_move = 0;
+    let i32 d = 1;
+    while d <= depth {
+        negamax(g, d, -65536, 65536, 0);
+        print("Depth searched: " as *[]u8);
+        print_int(d);
+        putchar('\n');
+        d = d + 1;
+    };
+    let i64 elapsed = centiseconds() - start;
+    print("\nTime: " as *[]u8);
+    print_i64(elapsed * 10i64);
+    print(" ms\n\nPositions searched: " as *[]u8);
+    print_int((*g).positions_searched);
+    putchar('\n');
+    if elapsed > 0i64 {
+        print_f64((*g).positions_searched as f64 * 100.0f64 / elapsed as f64);
+        print(" Nodes/sec\n" as *[]u8);
+    };
+    result (*g).best_move;
+}
+
+fn perft_recursive(g: *Carlsim, depth: i32) -> i64 {
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    (*g).moves_generated = (*g).moves_generated + count as i64;
+    if depth == 1 {
+        result! count as i64;
+    };
+    let i64 sum = 0i64;
+    let i32 i = 0;
+    while i < count {
+        let i32 game_state = (*g).game_state;
+        let i32 capture = make_move(g, moves[i]);
+        sum = sum + perft_recursive(g, depth - 1);
+        unmake_move(g, moves[i], capture, game_state);
+        i = i + 1;
+    };
+    result sum;
+}
+
+fn perft(g: *Carlsim, depth: i32) -> void {
+    let i64 start = centiseconds();
+    let [256]i32 moves;
+    let i32 count = generate_legal_moves(g, &moves as *[]i32, 0);
+    (*g).moves_generated = count as i64;
+    let i64 total = 0i64;
+    let i32 i = 0;
+    while i < count {
+        print_move(moves[i]);
+        print(": " as *[]u8);
+        if depth <= 1 {
+            print("1\n" as *[]u8);
+            total = total + 1i64;
+        } else {
+            let i32 game_state = (*g).game_state;
+            let i32 capture = make_move(g, moves[i]);
+            let i64 nodes = perft_recursive(g, depth - 1);
+            unmake_move(g, moves[i], capture, game_state);
+            total = total + nodes;
+            print_i64(nodes);
+            putchar(' ');
+            print_int(move_special(moves[i]));
+            putchar('\n');
+        };
+        i = i + 1;
+    };
+    let i64 elapsed = centiseconds() - start;
+    print("\nTotal nodes searched: " as *[]u8);
+    print_i64(total);
+    putchar('\n');
+    if elapsed > 0i64 {
+        print("Average perft speed: " as *[]u8);
+        print_f64((*g).moves_generated as f64 * 100.0f64 / elapsed as f64);
+        print(" moves/sec\n" as *[]u8);
+    };
+}
+
+fn is_blank(c: i32) -> bool {
+    result c == ' ' as i32 or c == '\n' as i32 or c == '\r' as i32;
+}
+
+fn read_ply(pgn: *Reader, white_move: *[]u8, black_move: *[]u8) -> i32 {
+    (*white_move)[0] = '\0';
+    (*black_move)[0] = '\0';
+    let i32 c = next_char(pgn);
+    while c < 'A' as i32 or c > 'z' as i32 {
+        if c == -1 {
+            result!! -1;
+        };
+        if c == '-' as i32 {
+            result!! 0;
+        };
+        c = next_char(pgn);
+    };
+    let i32 i = 0;
+    while !is_blank(c) and c != -1 {
+        if i < 15 {
+            (*white_move)[i] = c as u8;
+            i = i + 1;
+        };
+        c = next_char(pgn);
+    };
+    (*white_move)[i] = '\0';
+    while c == '\r' as i32 {
+        c = next_char(pgn);
+    };
+
+    i = 0;
+    c = next_char(pgn);
+    while c != ' ' as i32 and c != '\n' as i32 {
+        if c == -1 {
+            result!! -1;
+        };
+        if c == '/' as i32 or c == '0' as i32 {
+            (*black_move)[0] = '\0';
+            result!! 2;
+        };
+        if c != '\r' as i32 and i < 15 {
+            (*black_move)[i] = c as u8;
+            i = i + 1;
+        };
+        c = next_char(pgn);
+    };
+    (*black_move)[i] = '\0';
+    result 1;
+}
+
+fn write_number(fd: i32, n: u64, last: u8) -> void {
+    let [24]u8 digits;
+    let i32 length = 1;
+    let u64 rest = n / 10u64;
+    while rest != 0u64 {
+        rest = rest / 10u64;
+        length = length + 1;
+    };
+    digits[length] = last;
+    let i32 i = length - 1;
+    while i >= 0 {
+        digits[i] = '0' + (n % 10u64) as u8;
+        n = n / 10u64;
+        i = i - 1;
+    };
+    write(fd, &digits as *[]u8, (length + 1) as i64);
+}
+
+fn add_book_move(g: *Carlsim, book: *Reader, str: *[]u8) -> void {
+    if (*str)[0] == '\0' {
+        result! {};
+    };
+    let i32 move = parse_algebraic_move(g, str);
+    if move == 0 {
+        result! {};
+    };
+    if find_book_move(book, (*g).zobrist) == 0 {
+        write_number((*book).fd, (*g).zobrist, ' ');
+        write_number((*book).fd, move as u64, '\n');
+    };
+    make_move(g, move);
+}
+
+fn skip_line(reader: *Reader) -> bool {
+    let i32 c = next_char(reader);
+    while c != '\n' as i32 {
+        if c == -1 {
+            result!! false;
+        };
+        c = next_char(reader);
+    };
+    result true;
+}
+
+fn parse_pgn(g: *Carlsim, path: *[]u8) -> bool {
+    let Reader pgn;
+    let Reader book;
+    if !reader_open(&pgn, path, 0) {
+        result! false;
+    };
+    if !reader_open(&book, "Book/Book.txt" as *[]u8, 2) {
+        reader_close(&pgn);
+        result! false;
+    };
+
+    let bool more = while skip_line(&pgn) {
+        if next_char(&pgn) == '\n' as i32 { result! true; };
+        if next_char(&pgn) == '\n' as i32 { result! true; };
+    } else {
+        result false;
+    };
+    let bool game_ended = false;
+    while more {
+        load_start_position(g);
+        loop {
+            let [16]u8 white_move;
+            let [16]u8 black_move;
+            let i32 state = read_ply(&pgn, &white_move as *[]u8, &black_move as *[]u8);
+            if state == -1 {
+                more = false;
+                result! {};
+            };
+            if state == 2 {
+                game_ended = true;
+            } else if state == 0 or game_ended {
+                game_ended = false;
+                result! {};
+            };
+            add_book_move(g, &book, &white_move as *[]u8);
+            add_book_move(g, &book, &black_move as *[]u8);
+        };
+        let i32 lines = 0;
+        while more {
+            if !skip_line(&pgn) {
+                more = false;
+                result! {};
+            };
+            if lines > 2 and next_char(&pgn) == '\n' as i32 { result! {}; };
+            if lines > 2 and next_char(&pgn) == '\n' as i32 { result! {}; };
+            lines = lines + 1;
+        };
+    };
+    reader_close(&pgn);
+    reader_close(&book);
+    result true;
+}
+
+fn read_query_string(query: *[]u8, size: i32) -> bool {
+    let Reader environ;
+    if !reader_open(&environ, "/proc/self/environ" as *[]u8, 0) {
+        result! false;
+    };
+    let *[]u8 name = "QUERY_STRING=" as *[]u8;
+    let i32 c = next_char(&environ);
+    let bool found = false;
+    while c != -1 and !found {
+        let i32 i = 0;
+        while (*name)[i] != '\0' and c == (*name)[i] as i32 {
+            c = next_char(&environ);
+            i = i + 1;
+        };
+        found = (*name)[i] == '\0';
+        let i32 length = 0;
+        while c > 0 {
+            if found and length < size - 1 {
+                (*query)[length] = c as u8;
+                length = length + 1;
+            };
+            c = next_char(&environ);
+        };
+        if found {
+            (*query)[length] = '\0';
+        };
+        if c == 0 {
+            c = next_char(&environ);
+        };
+    };
+    reader_close(&environ);
+    result found;
+}
+
+fn get_key_value_pairs(pairs: *[]KeyValuePair, size: i32) -> i32 {
+    let [65]u8 query;
+    if !read_query_string(&query as *[]u8, 65) or query[0] == '\0' {
+        result! 0;
+    };
+    let i32 pair = 0;
+    let bool in_value = false;
+    let i32 length = 0;
+    (*pairs)[0].key[0] = '\0';
+    (*pairs)[0].value[0] = '\0';
+    let i32 i = 0;
+    while query[i] != '\0' and pair < size {
+        let u8 c = query[i];
+        if c == '&' {
+            pair = pair + 1;
+            in_value = false;
+            length = 0;
+            if pair < size {
+                (*pairs)[pair].key[0] = '\0';
+                (*pairs)[pair].value[0] = '\0';
+            };
+        } else if c == '=' {
+            in_value = true;
+            length = 0;
+        } else if c > ' ' and c < 127u8 and length < 32 {
+            let *[33]u8 field = if in_value {
+                result &(*pairs)[pair].value;
+            } else {
+                result &(*pairs)[pair].key;
+            };
+            (*field)[length] = c;
+            length = length + 1;
+            (*field)[length] = '\0';
+        };
+        i = i + 1;
+    };
+    result if pair < size { result pair + 1; } else { result size; };
+}
+
+fn arg(args: *Args, index: i32) -> *[]u8 {
+    result &(*args).text[index] as *[]u8;
+}
+
+fn read_args(args: *Args) -> bool {
+    let i32 i = 0;
+    while i < 64 {
+        (*args).text[i][0] = '\0';
+        i = i + 1;
+    };
+    (*args).count = 0;
+    let bool in_token = false;
+    let bool in_quotes = false;
+    let i32 length = 0;
+    let i32 c = getchar();
+    if c == -1 {
+        result! false;
+    };
+    while c != -1 and c != '\n' as i32 {
+        let bool starts = !in_token and c > ' ' as i32;
+        if starts {
+            (*args).count = (*args).count + 1;
+            in_token = true;
+            length = 0;
+        };
+        if c == '"' as i32 {
+            if !starts and !in_quotes {
+                (*args).count = (*args).count + 1;
+                length = 0;
+            };
+            in_token = !in_quotes;
+            in_quotes = !in_quotes;
+        } else if c <= ' ' as i32 and !in_quotes {
+            in_token = false;
+        } else if (*args).count <= 64 and length < 256 {
+            (*args).text[(*args).count - 1][length] = c as u8;
+            length = length + 1;
+            (*args).text[(*args).count - 1][length] = '\0';
+        };
+        c = getchar();
+    };
+    if (*args).count > 64 {
+        (*args).count = 64;
+    };
+    result true;
+}
+
+fn play_move(g: *Carlsim, move: i32) -> void {
+    if move != 0 {
+        (*g).last_move = move;
+        (*g).last_game_state = (*g).game_state;
+        (*g).last_capture = make_move(g, move);
+    };
+}
+
+fn cmd_move(g: *Carlsim, args: *Args) -> void {
+    let i32 i = 1;
+    while i < (*args).count {
+        let i32 move = parse_move(g, arg(args, i));
+        if move != 0 {
+            print("Move eval: " as *[]u8);
+            print_int(eval_move(g, move));
+            putchar('\n');
+            play_move(g, move);
+            print_board(g);
+        } else {
+            print("Illegal move\n" as *[]u8);
+        };
+        i = i + 1;
+    };
+}
+
+fn cmd_ai(g: *Carlsim, args: *Args) -> void {
+    let i32 move = find_best_move(g, if (*args).count == 2 {
+        result parse_int(arg(args, 1));
+    } else {
+        result 6;
+    });
+    play_move(g, move);
+    print_board(g);
+    if move == 0 {
+        print("No move found\n" as *[]u8);
+    } else {
+        print("Move: " as *[]u8);
+        print_move(move);
+        putchar('\n');
+    };
+}
+
+fn cmd_san(g: *Carlsim, args: *Args) -> void {
+    let i32 i = 1;
+    while i < (*args).count {
+        let i32 move = parse_algebraic_move(g, arg(args, i));
+        if move == 0 {
+            print("Illegal move\n" as *[]u8);
+            result! {};
+        };
+        play_move(g, move);
+        i = i + 1;
+    };
+    print_board(g);
+}
+
+fn cmd_book(g: *Carlsim) -> void {
+    let i32 move = get_book_move(g);
+    if move == 0 {
+        print("Couldn't find position in book\n" as *[]u8);
+    } else {
+        play_move(g, move);
+        print_board(g);
+    };
+}
+
+fn cmd_pgn(g: *Carlsim, args: *Args) -> void {
+    let i32 i = 1;
+    while i < (*args).count {
+        print("Loading pgn: " as *[]u8);
+        print(arg(args, i));
+        putchar('\n');
+        if !parse_pgn(g, arg(args, i)) {
+            print("Couldn't open it or Book/Book.txt\n" as *[]u8);
+        };
+        i = i + 1;
+    };
+    (*g).last_move = 0;
+    load_start_position(g);
+}
+
+fn execute(g: *Carlsim, args: *Args) -> bool {
+    let *[]u8 name = arg(args, 0);
+    let [256]i32 moves;
+    if str_eq(name, "quit" as *[]u8) {
+        result! false;
+    };
+    if str_eq(name, "move" as *[]u8) {
+        cmd_move(g, args);
+    } else if str_eq(name, "board" as *[]u8) {
+        print_board(g);
+        if str_eq(arg(args, 1), "info" as *[]u8) {
+            print_info(g);
+        };
+    } else if str_eq(name, "load" as *[]u8) {
+        if (*args).count == 2 {
+            (*g).last_move = 0;
+            load_fen(g, arg(args, 1));
+        };
+    } else if str_eq(name, "moves" as *[]u8) {
+        print_moves(&moves as *[]i32, generate_legal_moves(g, &moves as *[]i32, 0));
+    } else if str_eq(name, "undo" as *[]u8) {
+        unmake_move(g, (*g).last_move, (*g).last_capture, (*g).last_game_state);
+        (*g).last_move = 0;
+    } else if str_eq(name, "perft" as *[]u8) {
+        perft(g, parse_int(arg(args, 1)));
+    } else if str_eq(name, "ai" as *[]u8) {
+        cmd_ai(g, args);
+    } else if str_eq(name, "eval" as *[]u8) {
+        print("Eval: " as *[]u8);
+        print_int(evaluate(g));
+        putchar('\n');
+    } else if str_eq(name, "mate" as *[]u8) {
+        update_mate_status(g);
+        print("Mate status " as *[]u8);
+        print_int((*g).mate_status);
+        putchar('\n');
+    } else if str_eq(name, "pseudo" as *[]u8) {
+        print_int(generate_pseudo_legal_moves(g, &moves as *[]i32, 0));
+        putchar('\n');
+    } else if str_eq(name, "key" as *[]u8) {
+        if compute_zobrist(g) != (*g).zobrist {
+            print("Error. Keys don't match.\n" as *[]u8);
+        };
+        print("Key: " as *[]u8);
+        print_u64((*g).zobrist);
+        putchar('\n');
+    } else if str_eq(name, "san" as *[]u8) {
+        cmd_san(g, args);
+    } else if str_eq(name, "book" as *[]u8) {
+        cmd_book(g);
+    } else if str_eq(name, "pgn" as *[]u8) {
+        cmd_pgn(g, args);
+    } else if str_eq(name, "flip" as *[]u8) {
+        (*g).flipped = !(*g).flipped;
+    } else if str_eq(name, "position" as *[]u8) {
+        print_fen(g);
+        putchar('\n');
+    };
+    result true;
+}
+
+fn load_row(table: *[]i32, rank: i32, text: *[]u8) -> void {
+    let i32 i = 0;
+    let i32 file = 0;
+    while file < 8 {
+        i = skip_space(text, i);
+        let bool negative = (*text)[i] == '-';
+        if negative {
+            i = i + 1;
+        };
+        let i32 n = 0;
+        while is_digit((*text)[i]) {
+            n = n * 10 + ((*text)[i] - '0') as i32;
+            i = i + 1;
+        };
+        (*table)[rank * 8 + file] = if negative { result -n; } else { result n; };
+        file = file + 1;
+    };
+}
+
+fn init_tables(g: *Carlsim) -> void {
+    let *[]i32 table = &(*g).rook_index_bits as *[]i32;
+    load_row(table, 0, " 12  11  11  11  11  11  11  12" as *[]u8);
+    load_row(table, 1, " 11  10  10  10  10  10  10  11" as *[]u8);
+    load_row(table, 2, " 11  10  10  10  10  10  10  11" as *[]u8);
+    load_row(table, 3, " 11  10  10  10  10  10  10  11" as *[]u8);
+    load_row(table, 4, " 11  10  10  10  10  10  10  11" as *[]u8);
+    load_row(table, 5, " 11  10  10  10  10  10  10  11" as *[]u8);
+    load_row(table, 6, " 11  10  10  10  10  10  10  11" as *[]u8);
+    load_row(table, 7, " 12  11  11  11  11  11  11  12" as *[]u8);
+    table = &(*g).bishop_index_bits as *[]i32;
+    load_row(table, 0, "  6   5   5   5   5   5   5   6" as *[]u8);
+    load_row(table, 1, "  5   5   5   5   5   5   5   5" as *[]u8);
+    load_row(table, 2, "  5   5   7   7   7   7   5   5" as *[]u8);
+    load_row(table, 3, "  5   5   7   9   9   7   5   5" as *[]u8);
+    load_row(table, 4, "  5   5   7   9   9   7   5   5" as *[]u8);
+    load_row(table, 5, "  5   5   7   7   7   7   5   5" as *[]u8);
+    load_row(table, 6, "  5   5   5   5   5   5   5   5" as *[]u8);
+    load_row(table, 7, "  6   5   5   5   5   5   5   6" as *[]u8);
+
+    (*g).piece_values[0] = 71;
+    table = &(*g).square_values[0][0] as *[]i32;
+    load_row(table, 0, "  0   0   0   0   0   0   0   0" as *[]u8);
+    load_row(table, 1, " 50  50  50  50  50  50  50  50" as *[]u8);
+    load_row(table, 2, " 10  10  20  30  30  20  10  10" as *[]u8);
+    load_row(table, 3, "  5   5  10  25  25  10   5   5" as *[]u8);
+    load_row(table, 4, "  0   0   0  20  20   0   0   0" as *[]u8);
+    load_row(table, 5, "  5  -5   5   0   0   5  -5   5" as *[]u8);
+    load_row(table, 6, " -5   0   0 -20 -20   0   0  -5" as *[]u8);
+    load_row(table, 7, "  0   0   0   0   0   0   0   0" as *[]u8);
+    table = &(*g).square_values[0][1] as *[]i32;
+    load_row(table, 0, "  0   0   0   0   0   0   0   0" as *[]u8);
+    load_row(table, 1, " -5   0   0 -20 -20   0   0  -5" as *[]u8);
+    load_row(table, 2, "  5  -5   5   0   0   5  -5   5" as *[]u8);
+    load_row(table, 3, "  0   0   0  20  20   0   0   0" as *[]u8);
+    load_row(table, 4, "  5   5  10  25  25  10   5   5" as *[]u8);
+    load_row(table, 5, " 10  10  20  30  30  20  10  10" as *[]u8);
+    load_row(table, 6, " 50  50  50  50  50  50  50  50" as *[]u8);
+    load_row(table, 7, "  0   0   0   0   0   0   0   0" as *[]u8);
+
+    (*g).piece_values[1] = 293;
+    table = &(*g).square_values[1][0] as *[]i32;
+    load_row(table, 0, "-50 -40 -30 -30 -30 -30 -40 -50" as *[]u8);
+    load_row(table, 1, "-40 -20   0   0   0   0 -20 -40" as *[]u8);
+    load_row(table, 2, "-30   0  10  15  15  10   0 -30" as *[]u8);
+    load_row(table, 3, "-30   5  15  20  20  15   5 -30" as *[]u8);
+    load_row(table, 4, "-30   0  15  20  20  15   0 -30" as *[]u8);
+    load_row(table, 5, "-30   5  10  15  15  10   5 -30" as *[]u8);
+    load_row(table, 6, "-40 -20   0   5   5   0 -20 -40" as *[]u8);
+    load_row(table, 7, "-50 -40 -30 -30 -30 -30 -40 -50" as *[]u8);
+    table = &(*g).square_values[1][1] as *[]i32;
+    load_row(table, 0, "-50 -40 -30 -30 -30 -30 -40 -50" as *[]u8);
+    load_row(table, 1, "-40 -20   0   5   5   0 -20 -40" as *[]u8);
+    load_row(table, 2, "-30   5  10  15  15  10   5 -30" as *[]u8);
+    load_row(table, 3, "-30   0  15  20  20  15   0 -30" as *[]u8);
+    load_row(table, 4, "-30   5  15  20  20  15   5 -30" as *[]u8);
+    load_row(table, 5, "-30   0  10  15  15  10   0 -30" as *[]u8);
+    load_row(table, 6, "-40 -20   0   0   0   0 -20 -40" as *[]u8);
+    load_row(table, 7, "-50 -40 -30 -30 -30 -30 -40 -50" as *[]u8);
+
+    (*g).piece_values[2] = 300;
+    table = &(*g).square_values[2][0] as *[]i32;
+    load_row(table, 0, "-20 -10 -10 -10 -10 -10 -10 -20" as *[]u8);
+    load_row(table, 1, "-10   0   0   0   0   0   0 -10" as *[]u8);
+    load_row(table, 2, "-10   0   5  10  10   5   0 -10" as *[]u8);
+    load_row(table, 3, "-10   5   5  10  10   5   5 -10" as *[]u8);
+    load_row(table, 4, "-10   0  10  10  10  10   0 -10" as *[]u8);
+    load_row(table, 5, "-10  10  10  10  10  10  10 -10" as *[]u8);
+    load_row(table, 6, "-10   5   0   0   0   0   5 -10" as *[]u8);
+    load_row(table, 7, "-20 -10 -20 -10 -10 -20 -10 -20" as *[]u8);
+    table = &(*g).square_values[2][1] as *[]i32;
+    load_row(table, 0, "-20 -10 -20 -10 -10 -20 -10 -20" as *[]u8);
+    load_row(table, 1, "-10   5   0   0   0   0   5 -10" as *[]u8);
+    load_row(table, 2, "-10  10  10  10  10  10  10 -10" as *[]u8);
+    load_row(table, 3, "-10   0  10  10  10  10   0 -10" as *[]u8);
+    load_row(table, 4, "-10   5   5  10  10   5   5 -10" as *[]u8);
+    load_row(table, 5, "-10   0   5  10  10   5   0 -10" as *[]u8);
+    load_row(table, 6, "-10   0   0   0   0   0   0 -10" as *[]u8);
+    load_row(table, 7, "-20 -10 -10 -10 -10 -10 -10 -20" as *[]u8);
+
+    (*g).piece_values[3] = 456;
+    table = &(*g).square_values[3][0] as *[]i32;
+    load_row(table, 0, "  0   0   0   0   0   0   0   0" as *[]u8);
+    load_row(table, 1, "  5  10  10  10  10  10  10   5" as *[]u8);
+    load_row(table, 2, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 3, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 4, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 5, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 6, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 7, "  0   0   0   5   5   0   0   0" as *[]u8);
+    table = &(*g).square_values[3][1] as *[]i32;
+    load_row(table, 0, "  0   0   0   5   5   0   0   0" as *[]u8);
+    load_row(table, 1, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 2, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 3, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 4, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 5, " -5   0   0   0   0   0   0  -5" as *[]u8);
+    load_row(table, 6, "  5  10  10  10  10  10  10   5" as *[]u8);
+    load_row(table, 7, "  0   0   0   0   0   0   0   0" as *[]u8);
+
+    (*g).piece_values[4] = 905;
+    table = &(*g).square_values[4][0] as *[]i32;
+    load_row(table, 0, "-20 -10 -10  -5  -5 -10 -10 -20" as *[]u8);
+    load_row(table, 1, "-10   0   0   0   0   0   0 -10" as *[]u8);
+    load_row(table, 2, "-10   0   5   5   5   5   0 -10" as *[]u8);
+    load_row(table, 3, " -5   0   5   5   5   5   0  -5" as *[]u8);
+    load_row(table, 4, "  0   0   5   5   5   5   0  -5" as *[]u8);
+    load_row(table, 5, "-10   5   5   5   5   5   0 -10" as *[]u8);
+    load_row(table, 6, "-10   0   5   0   0   0   0 -10" as *[]u8);
+    load_row(table, 7, "-20 -10 -10  -5  -5 -10 -10 -20" as *[]u8);
+    table = &(*g).square_values[4][1] as *[]i32;
+    load_row(table, 0, "-20 -10 -10  -5  -5 -10 -10 -20" as *[]u8);
+    load_row(table, 1, "-10   0   5   0   0   0   0 -10" as *[]u8);
+    load_row(table, 2, "-10   5   5   5   5   5   0 -10" as *[]u8);
+    load_row(table, 3, "  0   0   5   5   5   5   0  -5" as *[]u8);
+    load_row(table, 4, " -5   0   5   5   5   5   0  -5" as *[]u8);
+    load_row(table, 5, "-10   0   5   5   5   5   0 -10" as *[]u8);
+    load_row(table, 6, "-10   0   0   0   0   0   0 -10" as *[]u8);
+    load_row(table, 7, "-20 -10 -10  -5  -5 -10 -10 -20" as *[]u8);
+
+    (*g).piece_values[5] = 0;
+    table = &(*g).square_values[5][0] as *[]i32;
+    load_row(table, 0, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 1, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 2, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 3, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 4, "-20 -30 -30 -40 -40 -30 -30 -20" as *[]u8);
+    load_row(table, 5, "-10 -20 -20 -20 -20 -20 -20 -10" as *[]u8);
+    load_row(table, 6, " 20  20 -10 -10 -10 -10  20  20" as *[]u8);
+    load_row(table, 7, " 20  30  10 -10 -10  10  30  20" as *[]u8);
+    table = &(*g).square_values[5][1] as *[]i32;
+    load_row(table, 0, " 20  30  10 -10 -10  10  30  20" as *[]u8);
+    load_row(table, 1, " 20  20 -10 -10 -10 -10  20  20" as *[]u8);
+    load_row(table, 2, "-10 -20 -20 -20 -20 -20 -20 -10" as *[]u8);
+    load_row(table, 3, "-20 -30 -30 -40 -40 -30 -30 -20" as *[]u8);
+    load_row(table, 4, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 5, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 6, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+    load_row(table, 7, "-30 -40 -40 -50 -50 -40 -40 -30" as *[]u8);
+
+    (*g).direction_offsets[0][0] = 1;
+    (*g).direction_offsets[0][1] = 0;
+    (*g).direction_offsets[1][0] = 1;
+    (*g).direction_offsets[1][1] = 1;
+    (*g).direction_offsets[2][0] = 0;
+    (*g).direction_offsets[2][1] = 1;
+    (*g).direction_offsets[3][0] = -1;
+    (*g).direction_offsets[3][1] = 1;
+    (*g).direction_offsets[4][0] = -1;
+    (*g).direction_offsets[4][1] = 0;
+    (*g).direction_offsets[5][0] = -1;
+    (*g).direction_offsets[5][1] = -1;
+    (*g).direction_offsets[6][0] = 0;
+    (*g).direction_offsets[6][1] = -1;
+    (*g).direction_offsets[7][0] = 1;
+    (*g).direction_offsets[7][1] = -1;
+
+    (*g).rook_magics[0] = 0xa8002c000108020u64;
+    (*g).rook_magics[1] = 0x6c00049b0002001u64;
+    (*g).rook_magics[2] = 0x100200010090040u64;
+    (*g).rook_magics[3] = 0x2480041000800801u64;
+    (*g).rook_magics[4] = 0x280028004000800u64;
+    (*g).rook_magics[5] = 0x900410008040022u64;
+    (*g).rook_magics[6] = 0x280020001001080u64;
+    (*g).rook_magics[7] = 0x2880002041000080u64;
+    (*g).rook_magics[8] = 0xa000800080400034u64;
+    (*g).rook_magics[9] = 0x4808020004000u64;
+    (*g).rook_magics[10] = 0x2290802004801000u64;
+    (*g).rook_magics[11] = 0x411000d00100020u64;
+    (*g).rook_magics[12] = 0x402800800040080u64;
+    (*g).rook_magics[13] = 0xb000401004208u64;
+    (*g).rook_magics[14] = 0x2409000100040200u64;
+    (*g).rook_magics[15] = 0x1002100004082u64;
+    (*g).rook_magics[16] = 0x22878001e24000u64;
+    (*g).rook_magics[17] = 0x1090810021004010u64;
+    (*g).rook_magics[18] = 0x801030040200012u64;
+    (*g).rook_magics[19] = 0x500808008001000u64;
+    (*g).rook_magics[20] = 0xa08018014000880u64;
+    (*g).rook_magics[21] = 0x8000808004000200u64;
+    (*g).rook_magics[22] = 0x201008080010200u64;
+    (*g).rook_magics[23] = 0x801020000441091u64;
+    (*g).rook_magics[24] = 0x800080204005u64;
+    (*g).rook_magics[25] = 0x1040200040100048u64;
+    (*g).rook_magics[26] = 0x120200402082u64;
+    (*g).rook_magics[27] = 0xd14880480100080u64;
+    (*g).rook_magics[28] = 0x12040280080080u64;
+    (*g).rook_magics[29] = 0x100040080020080u64;
+    (*g).rook_magics[30] = 0x9020010080800200u64;
+    (*g).rook_magics[31] = 0x813241200148449u64;
+    (*g).rook_magics[32] = 0x491604001800080u64;
+    (*g).rook_magics[33] = 0x100401000402001u64;
+    (*g).rook_magics[34] = 0x4820010021001040u64;
+    (*g).rook_magics[35] = 0x400402202000812u64;
+    (*g).rook_magics[36] = 0x209009005000802u64;
+    (*g).rook_magics[37] = 0x810800601800400u64;
+    (*g).rook_magics[38] = 0x4301083214000150u64;
+    (*g).rook_magics[39] = 0x204026458e001401u64;
+    (*g).rook_magics[40] = 0x40204000808000u64;
+    (*g).rook_magics[41] = 0x8001008040010020u64;
+    (*g).rook_magics[42] = 0x8410820820420010u64;
+    (*g).rook_magics[43] = 0x1003001000090020u64;
+    (*g).rook_magics[44] = 0x804040008008080u64;
+    (*g).rook_magics[45] = 0x12000810020004u64;
+    (*g).rook_magics[46] = 0x1000100200040208u64;
+    (*g).rook_magics[47] = 0x430000a044020001u64;
+    (*g).rook_magics[48] = 0x280009023410300u64;
+    (*g).rook_magics[49] = 0xe0100040002240u64;
+    (*g).rook_magics[50] = 0x200100401700u64;
+    (*g).rook_magics[51] = 0x2244100408008080u64;
+    (*g).rook_magics[52] = 0x8000400801980u64;
+    (*g).rook_magics[53] = 0x2000810040200u64;
+    (*g).rook_magics[54] = 0x8010100228810400u64;
+    (*g).rook_magics[55] = 0x2000009044210200u64;
+    (*g).rook_magics[56] = 0x4080008040102101u64;
+    (*g).rook_magics[57] = 0x40002080411d01u64;
+    (*g).rook_magics[58] = 0x2005524060000901u64;
+    (*g).rook_magics[59] = 0x502001008400422u64;
+    (*g).rook_magics[60] = 0x489a000810200402u64;
+    (*g).rook_magics[61] = 0x1004400080a13u64;
+    (*g).rook_magics[62] = 0x4000011008020084u64;
+    (*g).rook_magics[63] = 0x26002114058042u64;
+
+    (*g).bishop_magics[0] = 0x89a1121896040240u64;
+    (*g).bishop_magics[1] = 0x2004844802002010u64;
+    (*g).bishop_magics[2] = 0x2068080051921000u64;
+    (*g).bishop_magics[3] = 0x62880a0220200808u64;
+    (*g).bishop_magics[4] = 0x4042004000000u64;
+    (*g).bishop_magics[5] = 0x100822020200011u64;
+    (*g).bishop_magics[6] = 0xc00444222012000au64;
+    (*g).bishop_magics[7] = 0x28808801216001u64;
+    (*g).bishop_magics[8] = 0x400492088408100u64;
+    (*g).bishop_magics[9] = 0x201c401040c0084u64;
+    (*g).bishop_magics[10] = 0x840800910a0010u64;
+    (*g).bishop_magics[11] = 0x82080240060u64;
+    (*g).bishop_magics[12] = 0x2000840504006000u64;
+    (*g).bishop_magics[13] = 0x30010c4108405004u64;
+    (*g).bishop_magics[14] = 0x1008005410080802u64;
+    (*g).bishop_magics[15] = 0x8144042209100900u64;
+    (*g).bishop_magics[16] = 0x208081020014400u64;
+    (*g).bishop_magics[17] = 0x4800201208ca00u64;
+    (*g).bishop_magics[18] = 0xf18140408012008u64;
+    (*g).bishop_magics[19] = 0x1004002802102001u64;
+    (*g).bishop_magics[20] = 0x841000820080811u64;
+    (*g).bishop_magics[21] = 0x40200200a42008u64;
+    (*g).bishop_magics[22] = 0x800054042000u64;
+    (*g).bishop_magics[23] = 0x88010400410c9000u64;
+    (*g).bishop_magics[24] = 0x520040470104290u64;
+    (*g).bishop_magics[25] = 0x1004040051500081u64;
+    (*g).bishop_magics[26] = 0x2002081833080021u64;
+    (*g).bishop_magics[27] = 0x400c00c010142u64;
+    (*g).bishop_magics[28] = 0x941408200c002000u64;
+    (*g).bishop_magics[29] = 0x658810000806011u64;
+    (*g).bishop_magics[30] = 0x188071040440a00u64;
+    (*g).bishop_magics[31] = 0x4800404002011c00u64;
+    (*g).bishop_magics[32] = 0x104442040404200u64;
+    (*g).bishop_magics[33] = 0x511080202091021u64;
+    (*g).bishop_magics[34] = 0x4022401120400u64;
+    (*g).bishop_magics[35] = 0x80c0040400080120u64;
+    (*g).bishop_magics[36] = 0x8040010040820802u64;
+    (*g).bishop_magics[37] = 0x480810700020090u64;
+    (*g).bishop_magics[38] = 0x102008e00040242u64;
+    (*g).bishop_magics[39] = 0x809005202050100u64;
+    (*g).bishop_magics[40] = 0x8002024220104080u64;
+    (*g).bishop_magics[41] = 0x431008804142000u64;
+    (*g).bishop_magics[42] = 0x19001802081400u64;
+    (*g).bishop_magics[43] = 0x200014208040080u64;
+    (*g).bishop_magics[44] = 0x3308082008200100u64;
+    (*g).bishop_magics[45] = 0x41010500040c020u64;
+    (*g).bishop_magics[46] = 0x4012020c04210308u64;
+    (*g).bishop_magics[47] = 0x208220a202004080u64;
+    (*g).bishop_magics[48] = 0x111040120082000u64;
+    (*g).bishop_magics[49] = 0x6803040141280a00u64;
+    (*g).bishop_magics[50] = 0x2101004202410000u64;
+    (*g).bishop_magics[51] = 0x8200000041108022u64;
+    (*g).bishop_magics[52] = 0x21082088000u64;
+    (*g).bishop_magics[53] = 0x2410204010040u64;
+    (*g).bishop_magics[54] = 0x40100400809000u64;
+    (*g).bishop_magics[55] = 0x822088220820214u64;
+    (*g).bishop_magics[56] = 0x40808090012004u64;
+    (*g).bishop_magics[57] = 0x910224040218c9u64;
+    (*g).bishop_magics[58] = 0x402814422015008u64;
+    (*g).bishop_magics[59] = 0x90014004842410u64;
+    (*g).bishop_magics[60] = 0x1000042304105u64;
+    (*g).bishop_magics[61] = 0x10008830412a00u64;
+    (*g).bishop_magics[62] = 0x2520081090008908u64;
+    (*g).bishop_magics[63] = 0x40102000a0a60140u64;
+}
+
+fn print_banner() -> void {
+    print("-----------------------------------------------------------------------------------------------------------------------------\n\n" as *[]u8);
+    print("        CCCCCCCCCCCCC                                    lllllll    SSSSSSSSSSSSSSS IIIIIIIIIIMMMMMMMM               MMMMMMMM\n" as *[]u8);
+    print("     CCC::::::::::::C                                    l:::::l  SS:::::::::::::::SI::::::::IM:::::::M             M:::::::M\n" as *[]u8);
+    print("   CC:::::::::::::::C                                    l:::::l S:::::SSSSSS::::::SI::::::::IM::::::::M           M::::::::M\n" as *[]u8);
+    print("  C:::::CCCCCCCC::::C                                    l:::::l S:::::S     SSSSSSSII::::::IIM:::::::::M         M:::::::::M\n" as *[]u8);
+    print(" C:::::C       CCCCCC  aaaaaaaaaaaaa  rrrrr   rrrrrrrrr   l::::l S:::::S              I::::I  M::::::::::M       M::::::::::M\n" as *[]u8);
+    print("C:::::C                a::::::::::::a r::::rrr:::::::::r  l::::l S:::::S              I::::I  M:::::::::::M     M:::::::::::M\n" as *[]u8);
+    print("C:::::C                aaaaaaaaa:::::ar:::::::::::::::::r l::::l  S::::SSSS           I::::I  M:::::::M::::M   M::::M:::::::M\n" as *[]u8);
+    print("C:::::C                         a::::arr::::::rrrrr::::::rl::::l   SS::::::SSSSS      I::::I  M::::::M M::::M M::::M M::::::M\n" as *[]u8);
+    print("C:::::C                  aaaaaaa:::::a r:::::r     r:::::rl::::l     SSS::::::::SS    I::::I  M::::::M  M::::M::::M  M::::::M\n" as *[]u8);
+    print("C:::::C                aa::::::::::::a r:::::r     rrrrrrrl::::l        SSSSSS::::S   I::::I  M::::::M   M:::::::M   M::::::M\n" as *[]u8);
+    print("C:::::C               a::::aaaa::::::a r:::::r            l::::l             S:::::S  I::::I  M::::::M    M:::::M    M::::::M\n" as *[]u8);
+    print(" C:::::C       CCCCCCa::::a    a:::::a r:::::r            l::::l             S:::::S  I::::I  M::::::M     MMMMM     M::::::M\n" as *[]u8);
+    print("  C:::::CCCCCCCC::::Ca::::a    a:::::a r:::::r           l::::::lSSSSSSS     S:::::SII::::::IIM::::::M               M::::::M\n" as *[]u8);
+    print("   CC:::::::::::::::Ca:::::aaaa::::::a r:::::r           l::::::lS::::::SSSSSS:::::SI::::::::IM::::::M               M::::::M\n" as *[]u8);
+    print("     CCC::::::::::::C a::::::::::aa:::ar:::::r           l::::::lS:::::::::::::::SS I::::::::IM::::::M               M::::::M\n" as *[]u8);
+    print("        CCCCCCCCCCCCC  aaaaaaaaaa  aaaarrrrrrr           llllllll SSSSSSSSSSSSSSS   IIIIIIIIIIMMMMMMMM               MMMMMMMM\n" as *[]u8);
+    print("\n-----------------------------------------------------------------------------------------------------------------------------\n\n\n" as *[]u8);
+}
+
+fn carlsim_size() -> i64 {
+    let *[2]Carlsim states = 65536u64 as *[2]Carlsim;
+    result (&(*states)[1]) as i64 - (&(*states)[0]) as i64;
+}
+
+fn main() -> i32 {
+    let *[]u8 memory = malloc(carlsim_size());
+    let i64 i = 0i64;
+    while i < carlsim_size() {
+        (*memory)[i] = 0u8;
+        i = i + 1i64;
+    };
+    let *Carlsim g = memory as u64 as *Carlsim;
+
+    clear_log();
+    init_tables(g);
+    init_move_generator(g);
+    init_zobrist(g);
+    load_start_position(g);
+    print_banner();
+
+    let Args args;
+    while read_args(&args) and execute(g, &args) {};
+    free(memory);
+    result 0;
+}
