@@ -50,7 +50,7 @@ impl CompilerContext<'static> {
     /// # Examples
     /// ```ignore
     /// let ctx = CompilerContext::leak();
-    /// let hir = HirResolver::resolve(program, ctx);
+    /// let hir = HirResolver::resolve(program, ctx)?;
     /// ```
     pub fn leak() -> Self {
         Self {

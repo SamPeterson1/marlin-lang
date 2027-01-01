@@ -156,7 +156,6 @@ type FoldExtra<'src, 'b, I> = MapExtra<
 // Impls
 // -----------------------------------------------------------------------------
 
-#[cfg(test)]
 impl From<BinaryOperator> for Token {
     /// Converts a binary operator to its token.
     ///
@@ -186,7 +185,6 @@ impl From<BinaryOperator> for Token {
     }
 }
 
-#[cfg(test)]
 impl From<UnaryOperator> for Token {
     /// Converts a unary operator to its token.
     ///

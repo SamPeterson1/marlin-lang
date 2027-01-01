@@ -23,6 +23,8 @@ use lsp_types::DiagnosticSeverity;
 use lsp_types::Position;
 use lsp_types::Range;
 use marlin_frontend::ast::Program;
+use marlin_frontend::compiler::CompilerContext;
+use marlin_frontend::hir::HirResolver;
 use marlin_frontend::lexer;
 
 // -----------------------------------------------------------------------------
@@ -37,20 +39,24 @@ use marlin_frontend::lexer;
 // Impls
 // -----------------------------------------------------------------------------
 
-/// Finds the lexer and parser errors in a source file.
+/// Finds the syntax, name and type errors in a source file.
 ///
 /// # Arguments
 /// - `source`: the whole source.
+/// - `ctx`: where the types are stored. Use the same one every time, as its memory is never freed.
 ///
 /// # Returns
 /// The errors, in no particular order.
 ///
 /// # Examples
 /// ```ignore
-/// diagnose("fn main() -> i32 { let = 5; }"); // an error at the `=`
+/// diagnose("fn main() -> void { let = 5; }", ctx); // an error at the `=`
 /// ```
-pub fn diagnose(source: &str) -> Vec<Diagnostic> {
-    let (_, diagnostics) = Program::parse(source);
+pub fn diagnose(source: &str, ctx: CompilerContext<'_>) -> Vec<Diagnostic> {
+    let (program, mut diagnostics) = Program::parse(source);
+    if let Err(errors) = HirResolver::resolve(program, ctx) {
+        diagnostics.extend(errors);
+    }
     diagnostics
         .into_iter()
         .map(|diagnostic| Diagnostic {

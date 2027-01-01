@@ -70,7 +70,7 @@ type Resolved = (VarId, Ty);
 fn assert_resolves(source: &str) {
     let (unlabelled, labels) = split_labels(source);
     let program = parse(ast::Program::parser(), &unlabelled).expect(source);
-    let hir = HirResolver::resolve(program, CompilerContext::leak());
+    let hir = HirResolver::resolve(program, CompilerContext::leak()).expect(source);
 
     let mut names = vec![];
     collect_program(&hir, &mut names);
@@ -330,25 +330,25 @@ fn test_duplicate_argument() {
 }
 
 #[test]
-#[should_panic(expected = "`x` is not declared")]
+#[should_panic(expected = "cannot find variable x")]
 fn test_use_before_declaration() {
     assert_resolves("fn f() -> i64 { x@x; let i64 x@x; }");
 }
 
 #[test]
-#[should_panic(expected = "`x` is not declared")]
+#[should_panic(expected = "cannot find variable x")]
 fn test_use_in_own_initializer() {
     assert_resolves("fn f() -> i64 { let i64 x@x = x@x; }");
 }
 
 #[test]
-#[should_panic(expected = "`x` is not declared")]
+#[should_panic(expected = "cannot find variable x")]
 fn test_use_after_block() {
     assert_resolves("fn f() -> i64 { { let i64 x@x; }; x@x; }");
 }
 
 #[test]
-#[should_panic(expected = "`x` is not declared")]
+#[should_panic(expected = "cannot find variable x")]
 fn test_use_of_other_functions_argument() {
     assert_resolves("fn f(x@x: i64) -> void {} fn g() -> i64 { x@x; }");
 }

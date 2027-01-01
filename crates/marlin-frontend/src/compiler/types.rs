@@ -81,9 +81,21 @@ impl PartialEq for Ty {
 }
 
 impl fmt::Debug for Ty {
-    #[inline]
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    /// Writes the type as it is written in the source, such as `*[]i64`.
+    ///
+    /// # Arguments
+    /// - `f`: the formatter to write to.
+    ///
+    /// # Returns
+    /// `Err` if writing fails.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            ResolvedType::Basic(BasicType::Boolean) => write!(f, "bool"),
+            ResolvedType::Basic(ty) => write!(f, "{}", format!("{ty:?}").to_lowercase()),
+            ResolvedType::Ptr(ty) => write!(f, "*{ty:?}"),
+            ResolvedType::Slice(ty) => write!(f, "[]{ty:?}"),
+            ResolvedType::Array(array) => write!(f, "[{}]{:?}", array.size, array.ty),
+        }
     }
 }
 
