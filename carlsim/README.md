@@ -62,7 +62,7 @@ It supports `uci`, `isready`, `ucinewgame`, `setoption name OwnBook value <true|
 `depth`, `movetime`, or `wtime`, `btime`, `winc`, `binc` and `movestogo`. Without any of them, `go` searches to depth 6.
 
 The engine can't read input while it searches, so `stop` has no effect, `go infinite` searches to depth 6, and there is no
-pondering. It does not see draws by repetition or the 50-move rule.
+pondering.
 
 ## Encodings
 
@@ -95,10 +95,13 @@ Fixed:
   subtracting it, and had the wrong sign when black was checkmated.
 - Book moves are only played if they are legal, and `ai` no longer crashes when the game is over.
 
-Kept:
+- Transposition table bounds were used as if they were exact.
+- The halfmove clock did not start again after a pawn move.
 
-- Transposition table bounds are used as if they were exact.
-- Zobrist keys only have 31 bits. `Book.txt` depends on them.
+Added: the search sees draws by repetition and by the 50-move rule. A position that occurs for the second time already
+counts as a draw.
+
+Kept: Zobrist keys only have 31 bits. `Book.txt` depends on them.
 
 Marlin has no clock or directory listing, so times come from `/proc/uptime`, in steps of 10 ms, and `pgn` takes files and
 not a directory.

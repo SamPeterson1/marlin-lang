@@ -20,6 +20,8 @@ struct Carlsim {
     occupied: u64,
     colors: [2]u64,
     zobrist: u64,
+    previous_keys: [4096]u64,
+    move_count: i32,
     flipped: bool,
 
     piece_square_keys: [12][64]u64,
@@ -653,6 +655,7 @@ fn load_fen(g: *Carlsim, fen: *[]u8) -> void {
     };
     set_halfmove_counter(g, counter);
     (*g).zobrist = compute_zobrist(g);
+    (*g).move_count = 0;
 }
 
 fn load_start_position(g: *Carlsim) -> void {
@@ -1119,6 +1122,8 @@ fn make_move(g: *Carlsim, move: i32) -> i32 {
     let i32 piece = (*g).codes[origin];
     let i32 capture = (*g).codes[dest];
     let i32 new_ep_file = -1;
+    (*g).previous_keys[(*g).move_count % 4096] = (*g).zobrist;
+    (*g).move_count = (*g).move_count + 1;
     (*g).zobrist = hash_game_state(g, (*g).zobrist);
 
     if special == 0x2000 or special == 0x3000 {
@@ -1149,7 +1154,13 @@ fn make_move(g: *Carlsim, move: i32) -> i32 {
     set_ep_file(g, new_ep_file);
     (*g).game_state = (*g).game_state ^ 0x100;
     (*g).zobrist = hash_game_state(g, (*g).zobrist);
-    set_halfmove_counter(g, if capture == 255 { result halfmove_counter(g) + 1; } else { result 0; });
+    set_halfmove_counter(g, if capture != 255 or piece >> 1 == 0 {
+        result 0;
+    } else if halfmove_counter(g) < 127 {
+        result halfmove_counter(g) + 1;
+    } else {
+        result 127;
+    });
     result capture;
 }
 
@@ -1157,6 +1168,7 @@ fn unmake_move(g: *Carlsim, move: i32, capture: i32, game_state: i32) -> void {
     if move == 0 {
         result! {};
     };
+    (*g).move_count = (*g).move_count - 1;
     (*g).zobrist = hash_game_state(g, (*g).zobrist);
     (*g).game_state = game_state;
     let i32 special = move_special(move);
@@ -1478,12 +1490,44 @@ fn quiescence(g: *Carlsim, alpha: i32, beta: i32) -> i32 {
     result alpha;
 }
 
+fn is_draw(g: *Carlsim) -> bool {
+    let i32 reversible = halfmove_counter(g);
+    if reversible >= 100 {
+        update_mate_status(g);
+        result! (*g).mate_status != 2;
+    };
+    if reversible > (*g).move_count {
+        reversible = (*g).move_count;
+    };
+    let i32 back = 4;
+    result while back <= reversible {
+        if (*g).previous_keys[((*g).move_count - back) % 4096] == (*g).zobrist {
+            result! true;
+        };
+        back = back + 2;
+    } else {
+        result false;
+    };
+}
+
+fn tt_can_use(entry: *TTEntry, key: u64, depth: i32, alpha: i32, beta: i32) -> bool {
+    if (*entry).key != key or (*entry).depth < depth {
+        result! false;
+    };
+    let i32 eval = (*entry).eval;
+    let i32 kind = (*entry).kind;
+    result kind == 0 or (kind == 1 and eval <= alpha) or (kind == 2 and eval >= beta);
+}
+
 fn negamax(g: *Carlsim, depth: i32, alpha: i32, beta: i32, distance: i32) -> i32 {
+    if distance > 0 and is_draw(g) {
+        result! 0;
+    };
     if depth == 0 {
         result! quiescence(g, alpha, beta);
     };
     let *TTEntry entry = tt_entry(g);
-    if distance > 0 and (*entry).key == (*g).zobrist and (*entry).depth >= depth {
+    if distance > 0 and tt_can_use(entry, (*g).zobrist, depth, alpha, beta) {
         result! (*entry).eval;
     };
 
