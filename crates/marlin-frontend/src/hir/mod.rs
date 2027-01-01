@@ -322,6 +322,49 @@ impl<'ctx> HirResolver<'ctx> {
                 ret_ty: MaybeTy::Known(types.basic(BasicType::I32)),
             },
         );
+        self.fn_types.insert(
+            "open".to_string(),
+            FnType {
+                arg_types: vec![
+                    MaybeTy::Known(types.ptr(types.slice(types.basic(BasicType::U8)))), // pathname
+                    MaybeTy::Known(types.basic(BasicType::I32)),                        // flags
+                    MaybeTy::Known(types.basic(BasicType::I32)),                        // mode
+                ],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::I32)), // file descriptor
+            },
+        );
+
+        self.fn_types.insert(
+            "read".to_string(),
+            FnType {
+                arg_types: vec![
+                    MaybeTy::Known(types.basic(BasicType::I32)), // fd
+                    MaybeTy::Known(types.ptr(types.slice(types.basic(BasicType::U8)))), // buf
+                    MaybeTy::Known(types.basic(BasicType::I64)), // count
+                ],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::I64)), // size
+            },
+        );
+
+        self.fn_types.insert(
+            "write".to_string(),
+            FnType {
+                arg_types: vec![
+                    MaybeTy::Known(types.basic(BasicType::I32)), // fd
+                    MaybeTy::Known(types.ptr(types.slice(types.basic(BasicType::U8)))), // buf
+                    MaybeTy::Known(types.basic(BasicType::I64)), // count
+                ],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::I64)), // size
+            },
+        );
+
+        self.fn_types.insert(
+            "close".to_string(),
+            FnType {
+                arg_types: vec![MaybeTy::Known(types.basic(BasicType::I32))],
+                ret_ty: MaybeTy::Known(types.basic(BasicType::I32)),
+            },
+        );
 
         let (struct_items, other_items) = Self::take_structs(program);
         self.diagnostics.extend(

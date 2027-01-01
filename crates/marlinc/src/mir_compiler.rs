@@ -104,6 +104,59 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
 
         let getchar = module.add_function("getchar", context.i32_type().fn_type(&[], false), None);
 
+        let open = module.add_function(
+            "open",
+            context.i32_type().fn_type(
+                &[
+                    context
+                        .ptr_type(AddressSpace::default())
+                        .into(),
+                    context.i32_type().into(),
+                    context.i32_type().into(),
+                ],
+                false,
+            ),
+            None,
+        );
+
+        let read = module.add_function(
+            "read",
+            context.i64_type().fn_type(
+                &[
+                    context.i32_type().into(),
+                    context
+                        .ptr_type(AddressSpace::default())
+                        .into(),
+                    context.i64_type().into(),
+                ],
+                false,
+            ),
+            None,
+        );
+
+        let write = module.add_function(
+            "write",
+            context.i64_type().fn_type(
+                &[
+                    context.i32_type().into(),
+                    context
+                        .ptr_type(AddressSpace::default())
+                        .into(),
+                    context.i64_type().into(),
+                ],
+                false,
+            ),
+            None,
+        );
+
+        let close = module.add_function(
+            "close",
+            context
+                .i32_type()
+                .fn_type(&[context.i32_type().into()], false),
+            None,
+        );
+
         let mut compiler = Self {
             mir,
             context,
@@ -112,6 +165,10 @@ impl<'a, 'ctx> MirCompiler<'a, 'ctx> {
             functions: HashMap::from([
                 ("putchar".to_string(), putchar),
                 ("getchar".to_string(), getchar),
+                ("open".to_string(), open),
+                ("read".to_string(), read),
+                ("write".to_string(), write),
+                ("close".to_string(), close),
             ]),
             lvalues: HashMap::new(),
             rvalues: HashMap::new(),
